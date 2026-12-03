@@ -10,7 +10,7 @@ use std::time::Instant;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, Sel};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
-use objc2_app_kit::{NSEvent, NSResponder, NSTextInputClient, NSView, NSViewLayerContentsRedrawPolicy};
+use objc2_app_kit::{NSEvent, NSMenuItem, NSResponder, NSTextInputClient, NSView, NSViewLayerContentsRedrawPolicy};
 use objc2_foundation::{
     NSArray, NSAttributedString, NSAttributedStringKey, NSNotFound, NSPoint, NSRange, NSRangePointer, NSRect, NSSize,
     NSString,
@@ -224,11 +224,36 @@ define_class!(
             self.select_tab_relative(-1);
         }
 
+        #[unsafe(method(reopenWithEncoding:))]
+        fn reopen_with_encoding_action(&self, sender: Option<&AnyObject>) {
+            if let Some(tag) = menu_tag(sender) {
+                self.reopen_with_encoding(tag);
+            }
+        }
+
+        #[unsafe(method(saveWithEncoding:))]
+        fn save_with_encoding_action(&self, sender: Option<&AnyObject>) {
+            if let Some(tag) = menu_tag(sender) {
+                self.save_with_encoding(tag);
+            }
+        }
+
+        #[unsafe(method(convertLineEndings:))]
+        fn convert_line_endings_action(&self, sender: Option<&AnyObject>) {
+            if let Some(tag) = menu_tag(sender) {
+                self.convert_line_endings(tag);
+            }
+        }
+
+        #[unsafe(method(validateMenuItem:))]
+        fn validate_menu_item_action(&self, item: &NSMenuItem) -> bool {
+            self.validate_menu_item(item)
+        }
+
         /// Cmd+1〜9。メニュー項目の tag が番号（9 は最後のタブ）。
         #[unsafe(method(selectTabByNumber:))]
         fn select_tab_by_number_action(&self, sender: Option<&AnyObject>) {
-            let tag = sender.and_then(|s| s.downcast_ref::<objc2_app_kit::NSMenuItem>()).map_or(1, |item| item.tag());
-            self.select_tab_number(usize::try_from(tag).unwrap_or(1));
+            self.select_tab_number(menu_tag(sender).unwrap_or(1));
         }
     }
 
@@ -421,6 +446,12 @@ impl EditorView {
         };
         self.after_change(reveal);
     }
+}
+
+/// メニュー項目から呼ばれたアクションの tag。
+fn menu_tag(sender: Option<&AnyObject>) -> Option<usize> {
+    let item = sender?.downcast_ref::<NSMenuItem>()?;
+    usize::try_from(item.tag()).ok()
 }
 
 /// insertText: / setMarkedText: の引数は NSString か NSAttributedString。

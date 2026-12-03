@@ -87,6 +87,33 @@ impl Buffer {
         self.edit(selections, kind, now, |_, sel| Edit { range: sel.range(), text: text.to_owned() })
     }
 
+    /// 次に `replace_all` へ渡す内容の追記バッファでの通し位置（ワーカーで `Text::from_added` に使う）。
+    pub fn next_add_offset(&self) -> u64 {
+        self.add.total_len()
+    }
+
+    /// 文書全体を、ワーカーで作った `text`（`Text::from_added(segment, base)`）に置き換える（1回の Undo で戻る）。
+    /// 依頼した後に編集があって `base` が食い違っていたら何もせず false を返す。
+    pub fn replace_all(
+        &mut self,
+        segment: std::sync::Arc<[u8]>,
+        base: u64,
+        text: Text,
+        selections: &Selections,
+        now: Instant,
+    ) -> bool {
+        if base != self.add.total_len() || text.len() != segment.len() {
+            return false;
+        }
+        self.add.append_segment(segment);
+        self.history.break_group();
+        self.history.record(Revision { text: self.text.clone(), selections: selections.clone() }, EditKind::Other, now);
+        self.history.break_group();
+        self.text = text;
+        self.version += 1;
+        true
+    }
+
     pub fn break_undo_group(&mut self) {
         self.history.break_group();
     }
@@ -113,6 +140,27 @@ impl Buffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::line_ending::convert_line_endings;
+    use std::sync::Arc;
+
+    #[test]
+    fn replace_all_is_one_undo_step_and_rejects_stale_results() {
+        let mut b = Buffer::empty();
+        let now = Instant::now();
+        let sels = b.insert(&Selections::caret(0), "a\r\nb", EditKind::Other, now);
+        let base = b.next_add_offset();
+        let segment: Arc<[u8]> = Arc::from(convert_line_endings(b.text(), LineEnding::Lf));
+        let text = Text::from_added(Arc::clone(&segment), base);
+        assert!(b.replace_all(Arc::clone(&segment), base, text.clone(), &sels, now));
+        assert_eq!(content(&b), "a\nb");
+        b.undo(&sels).unwrap();
+        assert_eq!(content(&b), "a\r\nb", "a single undo restores the original line endings");
+        b.insert(&sels, "x", EditKind::Other, now);
+        assert!(!b.replace_all(segment, base, text, &sels, now), "an edit in between makes the result stale");
+        // 追記ファイルへ書く内容も、通し位置どおりに連続している。
+        let flushed: Vec<u8> = b.take_unflushed_add().iter().flat_map(|c| c.to_vec()).collect();
+        assert_eq!(flushed, b"a\r\nba\nbx");
+    }
 
     fn content(b: &Buffer) -> String {
         b.text().slice_to_string(0..b.text().len())

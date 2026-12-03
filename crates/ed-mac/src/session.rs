@@ -61,6 +61,8 @@ fn buffer_record(tab: &Tab) -> BufferRecord {
         line_ending: document.buffer.line_ending.into(),
         fingerprint: persist.fingerprint,
         disk_fingerprint: persist.disk_fingerprint,
+        encoding: Some(document.encoding.name().to_owned()),
+        lossy: document.lossy,
     }
 }
 

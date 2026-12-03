@@ -181,6 +181,9 @@ proptest! {
             }
             let u = model[..i].encode_utf16().count();
             prop_assert_eq!(t.offset_to_utf16(i), u);
+            if !inside_crlf {
+                prop_assert_eq!(t.char_count(0..i), model[..i].replace("\r\n", "\n").chars().count());
+            }
             prop_assert_eq!(t.utf16_to_offset(u), i);
         }
         // ピース列と追記ファイルから組み直すと同じ内容になる（セッション復元）。

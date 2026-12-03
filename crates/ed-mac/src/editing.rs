@@ -10,6 +10,17 @@ use ed_core::{Edit, EditKind, LineEnding, Selection, Selections, Text};
 use crate::motion::{LineMetrics, Motion, MoveContext};
 use crate::workspace::Tab;
 
+/// 改行コードだけが違う全文 `to` へ、選択範囲を（行, 行内の位置）で移す。改行の途中にあった位置は行末に寄せる。
+pub fn map_selections_by_line(from: &Text, to: &Text, selections: &Selections) -> Selections {
+    let map = |offset: usize| {
+        let line = from.line_of_offset(offset);
+        let column = offset - from.line_start(line);
+        let range = to.line_range(line);
+        (range.start + column).min(range.end)
+    };
+    selections.map(|s| Selection::new(map(s.anchor), map(s.head)))
+}
+
 /// 文字入力（IME の確定を含む）。改行を含むなら1回の Undo 単位に区切る。
 pub fn type_text(tab: &mut Tab, text: &str, now: Instant) {
     let normalized = normalize_line_endings(text, tab.document.buffer.line_ending);
@@ -108,6 +119,7 @@ pub fn undo(tab: &mut Tab) -> bool {
         Some(sels) => tab.view.selections = sels,
         None => return false,
     }
+    sync_line_ending(tab);
     true
 }
 
@@ -116,7 +128,17 @@ pub fn redo(tab: &mut Tab) -> bool {
         Some(sels) => tab.view.selections = sels,
         None => return false,
     }
+    sync_line_ending(tab);
     true
+}
+
+/// Undo・Redo で改行コードの変換を戻した時のため、最初の改行から改行コードを判定し直す（開いた時と同じ規則、O(log n)）。
+/// 改行のない文書では、変換で選んだ改行コードを保つ。
+fn sync_line_ending(tab: &mut Tab) {
+    let buffer = &mut tab.document.buffer;
+    if buffer.text().line_count() >= 2 {
+        buffer.line_ending = LineEnding::detect(buffer.text());
+    }
 }
 
 /// 改行コードを文書の改行コードに揃える。

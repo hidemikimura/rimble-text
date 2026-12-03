@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use ed_core::{Buffer, Selection, Selections};
-use ed_io::{BufferRecord, Fingerprint, SessionData, TabRecord};
+use ed_io::{BufferRecord, Encoding, Fingerprint, SessionData, TabRecord, UTF_8};
 
 use crate::ime::MarkedText;
 use crate::session::new_buffer_id;
@@ -28,6 +28,10 @@ pub struct Document {
     /// 保存を I/O スレッドへ依頼中（完了までは次の保存を受け付けない。保存先が食い違わないように）。
     pub saving: bool,
     pub persist: Persist,
+    /// ファイルの文字コード（内部は常に UTF-8。保存時にこれへ変換する）。
+    pub encoding: &'static Encoding,
+    /// 読み込み時に不正なバイト列を U+FFFD に置き換えた（上書き保存の前に警告する）。
+    pub lossy: bool,
     /// セッションから戻すタブで、まだ中身を読んでいない（選択された時に I/O スレッドで復元する）。
     /// 読み終わるまで残し、その間の session.json にはこの記録を書く（復元中の終了で編集を失わないように）。
     pub pending_restore: Option<BufferRecord>,
@@ -56,6 +60,22 @@ pub struct Loaded {
     pub fingerprint: Option<Fingerprint>,
     pub disk_fingerprint: Option<Fingerprint>,
     pub cloned: bool,
+    pub encoding: &'static Encoding,
+    pub lossy: bool,
+}
+
+impl Loaded {
+    /// 空の新規ファイル（存在しないパスを開いた時）。
+    pub fn empty() -> Self {
+        Self {
+            buffer: Buffer::empty(),
+            fingerprint: None,
+            disk_fingerprint: None,
+            cloned: false,
+            encoding: UTF_8,
+            lossy: false,
+        }
+    }
 }
 
 pub struct View {
@@ -81,7 +101,9 @@ impl Tab {
 
     /// 未保存の変更があるか。まだ読んでいない復元タブはセッションの記録に従う。
     pub fn is_dirty(&self) -> bool {
-        self.document.pending_restore.as_ref().map_or_else(|| self.document.buffer.is_dirty(), |record| record.dirty)
+        // 読み込み中（開き直し中）の文書は、表示している古い内容を捨てる前提なので未保存にしない。
+        let loaded_dirty = || !self.document.loading && self.document.buffer.is_dirty();
+        self.document.pending_restore.as_ref().map_or_else(loaded_dirty, |record| record.dirty)
     }
 
     /// 無題・未編集・空で、ファイルを開いたら置き換えてよいタブか。
@@ -179,24 +201,47 @@ impl Workspace {
     }
 
     /// 読み込み完了。タブが閉じられていたら何もしない。
-    /// 新しく開いた文書はキャレットを先頭に、復元した文書はセッションの選択範囲とスクロールを（範囲内に収めて）使う。
-    pub fn finish_loading(&mut self, id: TabId, loaded: Loaded, restored: bool) {
+    /// 新しく開いた文書はキャレットを先頭に、`keep_view`（復元・開き直し）なら今の選択範囲とスクロールを
+    /// （範囲内に収めて）使う。
+    pub fn finish_loading(&mut self, id: TabId, loaded: Loaded, keep_view: bool) {
         let Some(tab) = self.tab_mut(id) else { return };
-        let Loaded { buffer, fingerprint, disk_fingerprint, cloned } = loaded;
+        let Loaded { buffer, fingerprint, disk_fingerprint, cloned, encoding, lossy } = loaded;
+        tab.document.encoding = encoding;
+        tab.document.lossy = lossy;
         tab.document.pending_restore = None;
         tab.document.restore_requested = false;
-        let flushed_version = (restored && buffer.is_dirty()).then(|| buffer.version());
-        let persist = Persist { id: std::mem::take(&mut tab.document.persist.id), fingerprint, disk_fingerprint, cloned, flushed_version };
+        let flushed_version = (keep_view && buffer.is_dirty()).then(|| buffer.version());
+        let persist = Persist {
+            id: std::mem::take(&mut tab.document.persist.id),
+            fingerprint,
+            disk_fingerprint,
+            cloned,
+            flushed_version,
+        };
         tab.document.persist = persist;
         tab.document.buffer = buffer;
         tab.document.loading = false;
         let text = tab.document.buffer.text();
-        tab.view.selections = if restored {
+        tab.view.selections = if keep_view {
             tab.view.selections.map(|s| Selection::new(text.clamp_offset(s.anchor), text.clamp_offset(s.head)))
         } else {
             Selections::caret(0)
         };
         tab.view.viewport = tab.view.viewport.scrolled_by(0.0, text.line_count());
+    }
+
+    /// 文字コードを指定して開き直すため、タブを読み込み中に戻す（読み終わるまで古い内容を表示し、編集は受け付けない）。
+    /// 新しいバッファ ID を振り、（開き直すパス, 古いバッファ ID, 新しいバッファ ID）を返す。
+    /// 無題・読み込み中・保存中なら `None`。
+    pub fn begin_reopen(&mut self, id: TabId) -> Option<(PathBuf, String, String)> {
+        let tab = self.tab_mut(id)?;
+        let document = &mut tab.document;
+        let path = document.path.clone().filter(|_| !document.loading && !document.saving)?;
+        let new_id = new_buffer_id();
+        let old_id = std::mem::replace(&mut document.persist, Persist { id: new_id.clone(), ..Persist::default() }).id;
+        document.loading = true;
+        tab.view.marked = None;
+        Some((path, old_id, new_id))
     }
 
     /// アクティブなタブが復元待ちで未依頼なら、その記録を返して依頼済みにする（呼んだ側が I/O スレッドへ依頼する）。
@@ -281,6 +326,8 @@ impl Workspace {
                 close_after_save: false,
                 saving: false,
                 persist: Persist { id: new_buffer_id(), ..Persist::default() },
+                encoding: UTF_8,
+                lossy: false,
                 pending_restore: None,
                 restore_requested: false,
             },
@@ -301,7 +348,7 @@ mod tests {
     }
 
     fn loaded(buffer: Buffer) -> Loaded {
-        Loaded { buffer, fingerprint: None, disk_fingerprint: None, cloned: false }
+        Loaded { buffer, ..Loaded::empty() }
     }
 
     fn record(id: &str, path: &str, selections: Vec<(usize, usize)>) -> TabRecord {
@@ -314,6 +361,8 @@ mod tests {
                 line_ending: Default::default(),
                 fingerprint: None,
                 disk_fingerprint: None,
+                encoding: Some("Shift_JIS".into()),
+                lossy: false,
             },
             selections,
             primary: 0,
@@ -422,5 +471,31 @@ mod tests {
         ws.move_tab(0, 1);
         assert_eq!(ws.active().id, active);
         assert_eq!(ws.active_index(), 1);
+    }
+
+    #[test]
+    fn reopening_keeps_the_view_switches_buffer_ids_and_takes_the_new_encoding() {
+        let mut ws = ws();
+        let (id, _) = ws.open_path(PathBuf::from("/r"));
+        let mut add = ed_core::AddBuffer::new();
+        let text = ed_core::Text::from_str("abc\ndef", &mut add);
+        ws.finish_loading(id, loaded(Buffer::new(text, add)), false);
+        let tab = ws.active_mut();
+        tab.view.selections = tab.document.buffer.insert(&Selections::caret(7), "X", EditKind::Insert, Instant::now());
+        let before = ws.active().document.persist.id.clone();
+        let (path, old, new) = ws.begin_reopen(id).unwrap();
+        assert_eq!((path, old.as_str()), (PathBuf::from("/r"), before.as_str()));
+        assert_ne!(new, old);
+        assert!(ws.active().document.loading);
+        assert!(!ws.active().is_dirty(), "the edits being discarded no longer count as unsaved");
+        assert!(ws.begin_reopen(id).is_none(), "not twice while loading");
+        let mut add = ed_core::AddBuffer::new();
+        let text = ed_core::Text::from_str("abc", &mut add);
+        let sjis = ed_io::encoding_for_name("Shift_JIS").unwrap();
+        ws.finish_loading(id, Loaded { encoding: sjis, ..loaded(Buffer::new(text, add)) }, true);
+        let tab = ws.active();
+        assert_eq!(tab.document.persist.id, new);
+        assert_eq!(tab.document.encoding, sjis);
+        assert_eq!(tab.view.selections.primary(), Selection::caret(3), "the caret clamps into the reopened text");
     }
 }

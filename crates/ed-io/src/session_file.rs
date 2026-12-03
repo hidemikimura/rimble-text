@@ -52,6 +52,12 @@ pub struct BufferRecord {
     /// 復元時にこれと違えば「ディスク上で変更された」と通知する。
     #[serde(default)]
     pub disk_fingerprint: Option<Fingerprint>,
+    /// 文字コードの名前（`Encoding::name`）。開き直す時はこれを使う（判定し直さない）。ない時は判定する。
+    #[serde(default)]
+    pub encoding: Option<String>,
+    /// 読み込み時に不正なバイト列を U+FFFD に置き換えた。
+    #[serde(default)]
+    pub lossy: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +141,8 @@ mod tests {
                     line_ending: LineEndingRecord::CrLf,
                     fingerprint: Some(Fingerprint { len: 3, modified_ns: 42 }),
                     disk_fingerprint: None,
+                    encoding: Some("Shift_JIS".into()),
+                    lossy: true,
                 },
                 selections: vec![(1, 2)],
                 primary: 0,

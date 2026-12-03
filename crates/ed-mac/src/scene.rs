@@ -1,7 +1,7 @@
 //! 1フレーム分の描画命令（矩形インスタンス列）を組み立てる。可視行だけを触る。
 //!
-//! 重ね順（後に積んだものが上）: テキスト領域（現在行・選択・文字・キャレット）→ 行番号の溝 → タブバー。
-//! 溝とタブバーは不透明なので、横・縦にスクロールしたテキストを覆い隠す。
+//! 重ね順（後に積んだものが上）: テキスト領域（現在行・選択・文字・キャレット）→ 行番号の溝 → タブバー
+//! → ステータスバー。溝とタブバー・ステータスバーは不透明なので、横・縦にスクロールしたテキストを覆い隠す。
 
 use std::ops::Range;
 
@@ -11,6 +11,7 @@ use crate::glyph_atlas::{AtlasError, GlyphAtlas, GlyphKey};
 use crate::ime::{DisplayLine, ImeDocument};
 use crate::renderer::{Instance, KIND_COLOR_GLYPH, KIND_MASK_GLYPH, KIND_SOLID};
 use crate::scene_chrome;
+use crate::status_bar::STATUS_BAR_HEIGHT;
 use crate::tab_bar::TAB_BAR_HEIGHT;
 use crate::text_layout::{LineLayout, Shaper};
 use crate::utf16::utf16_to_byte;
@@ -60,7 +61,7 @@ impl Geometry {
 
     /// テキスト領域の大きさ（Viewport に渡す）。
     pub fn text_area_size(&self) -> (f64, f64) {
-        ((self.width - self.text_left()).max(0.0), (self.height - TEXT_TOP).max(0.0))
+        ((self.width - self.text_left()).max(0.0), (self.height - TEXT_TOP - STATUS_BAR_HEIGHT).max(0.0))
     }
 
     pub fn gutter_number_right(&self) -> f64 {
@@ -121,6 +122,7 @@ pub fn build(painter: &mut Painter<'_>, workspace: &Workspace) -> Result<f64, At
     let content_width = text_area(painter, tab)?;
     scene_chrome::gutter(painter, tab)?;
     scene_chrome::tab_bar(painter, workspace)?;
+    scene_chrome::status_bar(painter, tab)?;
     Ok(content_width)
 }
 
@@ -229,6 +231,6 @@ mod tests {
         let large = Geometry::new(800.0, 600.0, 123_456, 8.0);
         assert_eq!(small.gutter_width, (3.0 * 8.0 + GUTTER_PAD_LEFT + GUTTER_PAD_RIGHT));
         assert_eq!(large.gutter_width, (6.0 * 8.0 + GUTTER_PAD_LEFT + GUTTER_PAD_RIGHT));
-        assert_eq!(small.text_area_size(), (800.0 - small.text_left(), 600.0 - TEXT_TOP));
+        assert_eq!(small.text_area_size(), (800.0 - small.text_left(), 600.0 - TEXT_TOP - STATUS_BAR_HEIGHT));
     }
 }

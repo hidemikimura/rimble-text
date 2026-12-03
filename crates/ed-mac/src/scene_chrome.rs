@@ -1,7 +1,8 @@
-//! 行番号の溝とタブバーの描画。
+//! 行番号の溝・タブバー・ステータスバーの描画。
 
 use crate::glyph_atlas::AtlasError;
 use crate::scene::{Painter, TEXT_COLOR, TEXT_TOP};
+use crate::status_bar::{self, LOSSY_LABEL, STATUS_BAR_HEIGHT, StatusItem};
 use crate::tab_bar::{self, CLOSE_SIZE, NEW_TAB_WIDTH, TAB_BAR_HEIGHT, TAB_INSET_Y, TITLE_LEFT, TabSlot};
 use crate::workspace::{Tab, Workspace};
 
@@ -14,10 +15,14 @@ const INACTIVE_TAB_COLOR: [f32; 4] = [0.11, 0.12, 0.13, 1.0];
 const INACTIVE_TITLE_COLOR: [f32; 4] = [0.58, 0.60, 0.64, 1.0];
 const SEPARATOR_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.6];
 const DIRTY_COLOR: [f32; 4] = [0.98, 0.80, 0.30, 1.0];
+const STATUS_BAR_COLOR: [f32; 4] = [0.09, 0.10, 0.11, 1.0];
+const LOSSY_COLOR: [f32; 4] = [0.96, 0.55, 0.35, 1.0];
 /// 未保存の印（閉じるボタンの位置に出す）と閉じるボタン。
 const DIRTY_MARK: &str = "●";
 const CLOSE_MARK: &str = "×";
 const NEW_TAB_MARK: &str = "+";
+/// ステータスバー左端の文言の左余白。
+const STATUS_LEFT: f64 = 12.0;
 /// タブ同士の隙間。
 const TAB_GAP: f64 = 1.0;
 
@@ -73,4 +78,32 @@ fn new_tab_button(p: &mut Painter<'_>, slots: &[TabSlot]) -> Result<(), AtlasErr
     let layout = p.shaper.layout(NEW_TAB_MARK);
     let width = layout.x_for_byte(NEW_TAB_MARK.len());
     p.glyphs(&layout, x + (NEW_TAB_WIDTH - width) / 2.0, top, INACTIVE_TITLE_COLOR, f64::INFINITY)
+}
+
+/// ステータスバー（不透明）。左端にカーソル位置か選択の文字数、右詰めの項目は各枠の中央に文字列を置く。
+pub fn status_bar(p: &mut Painter<'_>, tab: &Tab) -> Result<(), AtlasError> {
+    let top = status_bar::top(p.geometry.height);
+    p.rect(0.0, top, p.geometry.width, STATUS_BAR_HEIGHT, STATUS_BAR_COLOR);
+    p.rect(0.0, top, p.geometry.width, 1.0, SEPARATOR_COLOR);
+    let document = &tab.document;
+    let text_top = top + (STATUS_BAR_HEIGHT - p.shaper.line_height) / 2.0;
+    let slots = status_bar::layout(document.lossy, p.geometry.width);
+    // 左端: カーソル位置または選択している文字数。右の項目に重ならない幅で切る。
+    let label = status_bar::selection_label(document.buffer.text(), &tab.view.selections);
+    let layout = p.shaper.layout(&label);
+    let room = slots.last().map_or(p.geometry.width, |s| s.x) - STATUS_LEFT;
+    p.glyphs(&layout, STATUS_LEFT, text_top, INACTIVE_TITLE_COLOR, room.max(0.0))?;
+    for slot in slots {
+        let (label, color) = match slot.item {
+            StatusItem::Lossy => (LOSSY_LABEL.to_owned(), LOSSY_COLOR),
+            StatusItem::Encoding => (status_bar::encoding_label(document), INACTIVE_TITLE_COLOR),
+            StatusItem::LineEnding => {
+                (status_bar::line_ending_label(document.buffer.line_ending).to_owned(), INACTIVE_TITLE_COLOR)
+            }
+        };
+        let layout = p.shaper.layout(&label);
+        let width = layout.x_for_byte(label.len()).min(slot.width);
+        p.glyphs(&layout, slot.x + (slot.width - width) / 2.0, text_top, color, slot.width)?;
+    }
+    Ok(())
 }

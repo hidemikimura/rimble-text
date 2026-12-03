@@ -7,7 +7,10 @@ use objc2::{MainThreadOnly, sel};
 use objc2_app_kit::{NSEventModifierFlags, NSMenu, NSMenuItem};
 use objc2_foundation::{MainThreadMarker, NSString};
 
+use ed_io::encoding_choices;
+
 use crate::app::APP_NAME;
+use crate::status_bar::{LINE_ENDINGS, line_ending_label};
 
 /// メニュー項目の定義: (タイトル, アクション, キー, 修飾キー)。
 type ItemSpec<'a> = (&'a str, Sel, &'a str, NSEventModifierFlags);
@@ -23,7 +26,7 @@ pub fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     let quit = format!("{APP_NAME} を終了");
     let hide = format!("{APP_NAME} を隠す");
     add_submenu(mtm, &bar, APP_NAME, &[(&hide, sel!(hide:), "h", CMD), (&quit, sel!(terminate:), "q", CMD)]);
-    add_submenu(
+    let file = add_submenu(
         mtm,
         &bar,
         "ファイル",
@@ -35,6 +38,11 @@ pub fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
             ("タブを閉じる", sel!(closeTab:), "w", CMD),
         ],
     );
+    file.addItem(&NSMenuItem::separatorItem(mtm));
+    for item in encoding_items(mtm) {
+        file.addItem(&item);
+    }
+    file.addItem(&submenu_item(mtm, "改行コード", &line_ending_menu(mtm)));
     add_submenu(
         mtm,
         &bar,
@@ -90,5 +98,52 @@ fn make_item(mtm: MainThreadMarker, (title, action, key, modifiers): ItemSpec<'_
         )
     };
     item.setKeyEquivalentModifierMask(modifiers);
+    item
+}
+
+/// 「文字コードを指定して開き直す」「文字コードを指定して保存」の2項目（ファイルメニューとステータスバーで使う）。
+fn encoding_items(mtm: MainThreadMarker) -> [Retained<NSMenuItem>; 2] {
+    [
+        submenu_item(mtm, "文字コードを指定して開き直す", &encoding_menu(mtm, sel!(reopenWithEncoding:))),
+        submenu_item(mtm, "文字コードを指定して保存", &encoding_menu(mtm, sel!(saveWithEncoding:))),
+    ]
+}
+
+/// ステータスバーの文字コードをクリックした時のメニュー。
+pub fn encoding_actions_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
+    let menu = NSMenu::new(mtm);
+    for item in encoding_items(mtm) {
+        menu.addItem(&item);
+    }
+    menu
+}
+
+/// 文字コードの選択肢（tag は `encoding_choices` の添字）。チェックは EditorView の validateMenuItem が付ける。
+fn encoding_menu(mtm: MainThreadMarker, action: Sel) -> Retained<NSMenu> {
+    let menu = NSMenu::new(mtm);
+    for (index, choice) in encoding_choices().iter().enumerate() {
+        let item = make_item(mtm, (choice.label, action, "", NSEventModifierFlags::empty()));
+        item.setTag(index as isize);
+        menu.addItem(&item);
+    }
+    menu
+}
+
+/// 改行コードの選択肢（tag は `LINE_ENDINGS` の添字）。
+pub fn line_ending_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
+    let menu = NSMenu::new(mtm);
+    for (index, ending) in LINE_ENDINGS.iter().enumerate() {
+        let item =
+            make_item(mtm, (line_ending_label(*ending), sel!(convertLineEndings:), "", NSEventModifierFlags::empty()));
+        item.setTag(index as isize);
+        menu.addItem(&item);
+    }
+    menu
+}
+
+fn submenu_item(mtm: MainThreadMarker, title: &str, submenu: &NSMenu) -> Retained<NSMenuItem> {
+    let item = NSMenuItem::new(mtm);
+    item.setTitle(&NSString::from_str(title));
+    item.setSubmenu(Some(submenu));
     item
 }

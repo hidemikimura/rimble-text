@@ -1,4 +1,4 @@
-//! テキスト片の集計値（バイト数・UTF-16 単位数・改行数）。
+//! テキスト片の集計値（バイト数・UTF-16 単位数・文字数・改行数）。
 //!
 //! 改行は LF / CRLF / CR をそれぞれ 1 つと数える。CRLF が2つのテキスト片にまたがる場合に
 //! 備えて、先頭が LF か・末尾が CR かを持ち、結合時に二重計上を差し引く（結合は結合律を満たす）。
@@ -7,6 +7,8 @@
 pub struct TextSummary {
     pub bytes: usize,
     pub utf16: usize,
+    /// 文字（Unicode スカラー値）の数。CRLF は1文字と数える（ステータスバーの選択文字数）。
+    pub chars: usize,
     pub breaks: usize,
     first_is_lf: bool,
     last_is_cr: bool,
@@ -16,13 +18,16 @@ impl TextSummary {
     /// UTF-8 のバイト列を集計する。O(n)。
     pub fn of(bytes: &[u8]) -> Self {
         let mut utf16 = 0;
+        let mut chars = 0;
         let mut breaks = 0;
         let mut prev_cr = false;
         for &b in bytes {
             // 継続バイト（0b10xx_xxxx）以外が文字の先頭。4バイト文字はサロゲートペアで2単位。
-            utf16 += usize::from((b as i8) >= -0x40) + usize::from(b >= 0xF0);
+            let starts_char = (b as i8) >= -0x40;
+            utf16 += usize::from(starts_char) + usize::from(b >= 0xF0);
+            chars += usize::from(starts_char);
             match b {
-                b'\n' if prev_cr => {}
+                b'\n' if prev_cr => chars -= 1,
                 b'\n' | b'\r' => breaks += 1,
                 _ => {}
             }
@@ -31,6 +36,7 @@ impl TextSummary {
         Self {
             bytes: bytes.len(),
             utf16,
+            chars,
             breaks,
             first_is_lf: bytes.first() == Some(&b'\n'),
             last_is_cr: bytes.last() == Some(&b'\r'),
@@ -49,6 +55,7 @@ impl TextSummary {
         Self {
             bytes: self.bytes + other.bytes,
             utf16: self.utf16 + other.utf16,
+            chars: self.chars + other.chars - joined_crlf,
             breaks: self.breaks + other.breaks - joined_crlf,
             first_is_lf: self.first_is_lf,
             last_is_cr: other.last_is_cr,
@@ -70,6 +77,7 @@ mod tests {
         assert_eq!(s.bytes, "a\nあ\r\n😀\rb".len());
         assert_eq!(s.utf16, 1 + 1 + 1 + 2 + 2 + 1 + 1);
         assert_eq!(s.breaks, 3);
+        assert_eq!(s.chars, 7, "CRLF counts as one character");
     }
 
     #[test]
@@ -78,6 +86,7 @@ mod tests {
         let b = TextSummary::of(b"\ny");
         assert_eq!(a.combine(b), TextSummary::of(b"x\r\ny"));
         assert_eq!(a.combine(b).breaks, 1);
+        assert_eq!(a.combine(b).chars, 3);
     }
 
     #[test]

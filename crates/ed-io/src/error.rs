@@ -9,10 +9,12 @@ pub enum IoError {
         source: io::Error,
     },
     IsDirectory(PathBuf),
-    /// UTF-8 として不正（M3 で他の文字コードに対応するまでは開けない）。
-    NotUtf8 {
+    /// 保存先の文字コードで表現できない文字がある（`offset` は文書内のバイト位置）。
+    Unmappable {
         path: PathBuf,
-        byte_offset: usize,
+        encoding: &'static str,
+        offset: usize,
+        ch: char,
     },
 }
 
@@ -27,11 +29,9 @@ impl fmt::Display for IoError {
         match self {
             IoError::Io { path, source } => write!(f, "{}: {source}", path.display()),
             IoError::IsDirectory(path) => write!(f, "{} はフォルダです", path.display()),
-            IoError::NotUtf8 { path, byte_offset } => write!(
-                f,
-                "{} は UTF-8 ではありません（{byte_offset} バイト目）。他の文字コードは今後対応します",
-                path.display()
-            ),
+            IoError::Unmappable { path, encoding, ch, .. } => {
+                write!(f, "{}: 「{ch}」は {encoding} で表現できません", path.display())
+            }
         }
     }
 }

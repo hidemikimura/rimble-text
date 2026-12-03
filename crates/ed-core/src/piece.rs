@@ -207,15 +207,22 @@ impl AddBuffer {
 
     /// 大きなテキスト（貼り付け・整形結果など）は専用セグメントに置く。
     fn append_dedicated(&mut self, text: &str) -> Vec<Piece> {
-        let base = self.total;
+        let len = text.len();
         let segment: Arc<[u8]> = Arc::from(text.as_bytes());
-        self.total += text.len() as u64;
+        let base = self.append_segment(Arc::clone(&segment));
+        split_into_pieces(&Source::Added { segment, base }, 0..len)
+    }
+
+    /// ワーカーで作った内容を専用セグメントとして足し、その通し位置を返す。
+    /// 内容は O(1) で受け取る（コピーしない）。
+    pub fn append_segment(&mut self, segment: Arc<[u8]>) -> u64 {
+        let base = self.total;
+        self.total += segment.len() as u64;
         self.seal_pending();
-        self.unflushed.push(Arc::clone(&segment));
+        self.unflushed.push(segment);
         self.current = Arc::from(Vec::new());
         self.current_base = self.total;
-        let source = Source::Added { segment, base };
-        split_into_pieces(&source, 0..text.len())
+        base
     }
 }
 

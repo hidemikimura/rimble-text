@@ -97,3 +97,32 @@ fn paste_distributes_lines_over_multiple_carets() {
     paste(tab, "P\nQ", Instant::now());
     assert_eq!(content(tab), "P\nQaX\nbY");
 }
+
+#[test]
+fn selections_follow_their_line_and_column_across_line_ending_conversion() {
+    let mut add = AddBuffer::new();
+    let crlf = Text::from_str("ab\r\ncd\r\n", &mut add);
+    let lf = Text::from_str("ab\ncd\n", &mut add);
+    let selections = Selections::from_vec(vec![Selection::new(0, 3), Selection::caret(5), Selection::caret(8)], 0);
+    let mapped = map_selections_by_line(&crlf, &lf, &selections);
+    let pairs: Vec<(usize, usize)> = mapped.iter().map(|s| (s.anchor, s.head)).collect();
+    assert_eq!(pairs, [(0, 2), (4, 4), (6, 6)], "inside CRLF snaps to the line end; the last line maps to its start");
+}
+
+#[test]
+fn undoing_a_line_ending_conversion_restores_the_line_ending() {
+    let mut ws = Workspace::new(20.0);
+    let tab = ws.active_mut();
+    tab.view.selections = tab.document.buffer.insert(&tab.view.selections, "a\r\nb", EditKind::Other, Instant::now());
+    tab.document.buffer.line_ending = LineEnding::CrLf;
+    let buffer = &mut tab.document.buffer;
+    let segment: std::sync::Arc<[u8]> = ed_core::convert_line_endings(buffer.text(), LineEnding::Lf).into();
+    let base = buffer.next_add_offset();
+    let text = Text::from_added(segment.clone(), base);
+    assert!(buffer.replace_all(segment, base, text, &tab.view.selections, Instant::now()));
+    buffer.line_ending = LineEnding::Lf;
+    assert!(undo(tab));
+    assert_eq!(tab.document.buffer.line_ending, LineEnding::CrLf);
+    assert!(redo(tab));
+    assert_eq!(tab.document.buffer.line_ending, LineEnding::Lf);
+}

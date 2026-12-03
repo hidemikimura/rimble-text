@@ -1,9 +1,9 @@
-//! ed-io: ファイルの読込・保存（UTF-8）、APFS クローン、未保存復元のセッション（ジャーナル）。
+//! ed-io: ファイルの読込・保存、文字コードの判定と変換、APFS クローン、未保存復元のセッション（ジャーナル）。
 //!
 //! すべてワーカースレッドから呼ぶ前提（メインスレッドでファイル I/O をしない）。
-//! 文字コード（M3）は今後追加する。
 
 mod crc32;
+mod encoding;
 mod error;
 mod journal;
 mod open;
@@ -12,11 +12,12 @@ mod save;
 mod session_dir;
 mod session_file;
 
+pub use encoding::{Encoding, EncodingChoice, UTF_8, encoding_choices, encoding_for_name};
 pub use error::IoError;
 pub use journal::{append_add, append_checkpoint, read_add, read_latest};
-pub use open::{OpenedFile, open_utf8};
+pub use open::{OpenedFile, open_text};
 pub use restore::{RestoreNotice, RestoredBuffer, restore_buffer};
-pub use save::save_utf8;
+pub use save::{SaveFormat, save_text};
 pub use session_dir::SessionDir;
 pub use session_file::{
     BufferRecord, Fingerprint, LineEndingRecord, SESSION_VERSION, SessionData, TabRecord, WindowFrame, read_session,

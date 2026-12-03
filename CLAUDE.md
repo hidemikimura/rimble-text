@@ -8,8 +8,9 @@ Rust製の macOS 用テキストエディタ（Sublime Text 風）。設計は [
 - **M0 技術検証: 完了（2026-12-03）** — ウィンドウ、CoreText＋Metal の自前描画、縦スクロール、IME（NSTextInputClient）、起動時間計測。
 - **M1 編集の核: 完了（2026-12-03）** — 永続ピースツリー（mmap 対応）、基本編集・複数カーソル・Undo、UTF-8 読み書き（APFS クローン＋mmap、原子的保存）、タブ。
 - **M2 未保存復元: 完了（2026-12-03）** — セッション（session.json）、追記ファイル＋ジャーナル、APFS クローンの保持、終了確認の廃止、遅延復元。設計との差は DESIGN.md 6章「実装上の補足」。
-- 次: **M3 文字コード**（判定・変換・指定して開き直す／保存。Shift_JIS / EUC-JP / UTF-16 の往復でバイト一致）。
-- 手動確認手順: 編集とタブ [docs/manual-test-m1.md](docs/manual-test-m1.md)、日本語入力 [docs/manual-test-ime.md](docs/manual-test-ime.md)、未保存復元 [docs/manual-test-m2.md](docs/manual-test-m2.md)
+- **M3 文字コード: 完了（2026-12-03）** — BOM・simdutf8・chardetng による判定、UTF-8 へ変換してクローンの場所に置く読み込み、指定して開き直す／保存、表現できない文字の扱い、損失ありの警告、ステータスバー、改行コードの変換。設計との差と既知の制限は DESIGN.md 7章「実装上の補足」。
+- 次: **M4 大容量**（バックグラウンド行インデックス、長大行、ストリーミング保存。10GB のファイルを開いて編集・保存できる）。
+- 手動確認手順: 編集とタブ [docs/manual-test-m1.md](docs/manual-test-m1.md)、日本語入力 [docs/manual-test-ime.md](docs/manual-test-ime.md)、未保存復元 [docs/manual-test-m2.md](docs/manual-test-m2.md)、文字コード [docs/manual-test-m3.md](docs/manual-test-m3.md)
 
 ## 絶対ルール
 
@@ -59,8 +60,8 @@ os_signpost は Instruments の Points of Interest（サブシステム `io.rimb
 
 | クレート | 状態 |
 | --- | --- |
-| ed-core | M2 実装。std のみ。`Text`（永続ピースツリー。`piece_refs`/`from_piece_refs` でジャーナルから組み直す）、`Buffer`（Undo・保存済み判定・未書き出しの追記内容）、`Selections`、`edit_selections` |
-| ed-io | M2 実装。`open_utf8`（セッションの `clones/<id>` へ clonefile→mmap。クローン不可なら64MB 以下はコピー）、`save_utf8`（一時ファイル→fsync→rename）、`SessionDir`・`journal`（追記ファイル＋CRC 付きチェックポイント）・`session_file`（session.json）・`restore_buffer` |
+| ed-core | M3 実装。std のみ。`Text`（永続ピースツリー。`piece_refs`/`from_piece_refs` でジャーナルから組み直す。`from_added` は変換結果の全文）、`Buffer`（Undo・保存済み判定・未書き出しの追記内容・`replace_all`）、`Selections`、`edit_selections`、`convert_line_endings` |
+| ed-io | M3 実装。`open_text`（文字コード判定。UTF-8 はセッションの `clones/<id>` へ clonefile→mmap、それ以外は UTF-8 に変換してそこへ書き mmap。クローン不可なら64MB 以下はコピー）、`save_text`（`SaveFormat` の文字コード・BOM で一時ファイル→fsync→rename）、`encoding`（`encoding_choices`・判定・変換）、`SessionDir`・`journal`（追記ファイル＋CRC 付きチェックポイント）・`session_file`（session.json）・`restore_buffer` |
 | ed-json / ed-search / ed-cli | 雛形のみ（M3 以降） |
 | ed-mac | AppKit シェル・描画・入力・タブ |
 | ed-app | バイナリ `rimble-text` |
@@ -68,8 +69,8 @@ os_signpost は Instruments の Points of Interest（サブシステム `io.rimb
 ed-mac の主なファイル:
 
 - 起動とメニュー: `app.rs`（デリゲート・ウィンドウ）、`menu.rs`
-- ビュー: `editor_view.rs`（NSView＋NSTextInputClient）、`editor_mouse.rs`、`editor_actions.rs`（ファイル・タブ・クリップボード・I/O 応答）
-- 状態とロジック（AppKit 非依存でテストあり）: `editor_state.rs`、`workspace.rs`（タブ＝文書＋ビュー、復元待ちのタブ）、`session.rs`（session.json の組み立てと flush する差分の収集）、`editing.rs`、`motion.rs`、`commands.rs`（セレクタ名→コマンド）、`ime.rs`（未確定文字列を含む UTF-16 座標）、`tab_bar.rs`、`viewport.rs`
+- ビュー: `editor_view.rs`（NSView＋NSTextInputClient）、`editor_mouse.rs`、`editor_actions.rs`（ファイル・タブ・クリップボード・I/O 応答）、`save_actions.rs`（保存・損失ありの確認・表現できない文字）、`encoding_actions.rs`（開き直す・文字コードを指定して保存・改行コードの変換・ステータスバーのメニュー・validateMenuItem）
+- 状態とロジック（AppKit 非依存でテストあり）: `editor_state.rs`、`workspace.rs`（タブ＝文書＋ビュー、復元待ちのタブ）、`session.rs`（session.json の組み立てと flush する差分の収集）、`editing.rs`、`motion.rs`、`commands.rs`（セレクタ名→コマンド）、`ime.rs`（未確定文字列を含む UTF-16 座標）、`tab_bar.rs`、`status_bar.rs`（項目・当たり判定・文字コードの選択肢の番号・左端のカーソル位置／選択文字数）、`viewport.rs`
 - 描画: `scene.rs`／`scene_chrome.rs`（1フレーム分の矩形列）、`text_layout.rs`（CoreText）、`metrics.rs`（書記素境界）、`glyph_atlas.rs`、`renderer.rs`/`gpu.rs`/`shaders/text.metal`
 - I/O: `io_worker.rs`（I/O 専用スレッド。起動時にセッションを読むため `run()` の最初で起こし、結果はメインキューへ戻す）、`persistence.rs`（セッション書き出しの予約・flush・起動時の復元・通知・クローン容量の上限）、`dialogs.rs`、`pasteboard.rs`
 

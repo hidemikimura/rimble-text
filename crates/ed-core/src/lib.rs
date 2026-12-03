@@ -16,7 +16,7 @@ mod words;
 pub use buffer::Buffer;
 pub use edit::{Edit, edit_selections};
 pub use history::{EditKind, GROUP_INTERVAL, History, Revision};
-pub use line_ending::LineEnding;
+pub use line_ending::{LineEnding, convert_line_endings};
 pub use piece::{AddBuffer, ByteSource, MAX_PIECE_LEN, PieceOrigin, PieceRef};
 pub use selection::{Selection, Selections};
 pub use summary::TextSummary;

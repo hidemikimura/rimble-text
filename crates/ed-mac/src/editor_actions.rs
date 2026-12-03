@@ -5,7 +5,6 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use ed_core::Buffer;
 use ed_io::{IoError, OpenedFile};
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadOnly};
@@ -15,6 +14,7 @@ use crate::editing;
 use crate::editor_view::EditorView;
 use crate::io_worker::{IoRequest, IoResponse, IoWorker};
 use crate::pasteboard;
+use crate::save_actions::SaveOutcome;
 use crate::workspace::{Loaded, TabId};
 
 thread_local! {
@@ -78,7 +78,8 @@ impl EditorView {
                 let mut state = self.ivars().state.borrow_mut();
                 let (tab, needs_load) = state.workspace.open_path(path.clone());
                 let buffer_id = state.workspace.tab_mut(tab).map(|t| t.document.persist.id.clone());
-                buffer_id.filter(|_| needs_load).map(|buffer_id| IoRequest::Open { tab, path, buffer_id })
+                let open = |buffer_id| IoRequest::Open { tab, path, buffer_id, encoding: None, keep_view: false };
+                buffer_id.filter(|_| needs_load).map(open)
             };
             if let Some(request) = request {
                 self.io().send(request);
@@ -100,43 +101,6 @@ impl EditorView {
         self.after_change(false);
     }
 
-    /// アクティブなタブを保存する。パスがない（無題）か `ask_path` なら保存先を尋ねる。
-    pub(crate) fn save_active(&self, ask_path: bool) {
-        let index = self.ivars().state.borrow().workspace.active_index();
-        self.save_tab(index, ask_path);
-    }
-
-    /// 保存を I/O スレッドへ依頼する。依頼したら true。
-    fn save_tab(&self, index: usize, ask_path: bool) -> bool {
-        let (id, current_path, title) = {
-            let state = self.ivars().state.borrow();
-            let Some(tab) = state.workspace.tabs().get(index) else { return false };
-            if tab.document.loading || tab.document.saving {
-                return false;
-            }
-            (tab.id, tab.document.path.clone(), tab.title())
-        };
-        let path = match current_path {
-            Some(path) if !ask_path => path,
-            _ => {
-                let directory = current_path.as_deref().and_then(std::path::Path::parent);
-                match dialogs::choose_save_path(self.mtm(), &title, directory) {
-                    Some(path) => path,
-                    None => return false,
-                }
-            }
-        };
-        let request = {
-            let mut state = self.ivars().state.borrow_mut();
-            let Some(tab) = state.workspace.tab_mut(id) else { return false };
-            tab.document.saving = true;
-            let buffer = &tab.document.buffer;
-            IoRequest::Save { tab: id, path, text: buffer.text().clone(), with_bom: buffer.has_bom }
-        };
-        self.io().send(request);
-        true
-    }
-
     /// タブを閉じる。未保存なら保存するか尋ねる。
     pub(crate) fn close_tab(&self, index: usize) {
         self.cancel_composition();
@@ -149,7 +113,8 @@ impl EditorView {
             // まだ読み込んでいない復元タブは保存できないので、破棄するかだけを尋ねる。
             let message = format!("「{title}」の未保存の変更を破棄しますか？");
             let buttons = ["破棄して閉じる", "キャンセル"];
-            if dialogs::alert(self.mtm(), &message, "タブを選ぶと内容を確認できます。", &buttons, true) != 0 {
+            if dialogs::alert(self.mtm(), &message, "タブを選ぶと内容を確認できます。", &buttons, true) != 0
+            {
                 return;
             }
         } else if dirty {
@@ -161,7 +126,7 @@ impl EditorView {
                 0 => {
                     let index = self.ivars().state.borrow().workspace.index_of(id);
                     if let Some(index) = index
-                        && self.save_tab(index, false)
+                        && self.save_tab(index, false, None)
                         && let Some(tab) = self.ivars().state.borrow_mut().workspace.tab_mut(id)
                     {
                         tab.document.close_after_save = true;
@@ -178,7 +143,7 @@ impl EditorView {
     }
 
     /// 確認なしでタブを閉じ、そのタブのクローン・追記ファイル・ジャーナルを消す。
-    fn close_tab_now(&self, id: TabId) {
+    pub(crate) fn close_tab_now(&self, id: TabId) {
         let closed = {
             let mut state = self.ivars().state.borrow_mut();
             let index = state.workspace.index_of(id);
@@ -253,72 +218,37 @@ impl EditorView {
 
     fn handle_io(&self, response: IoResponse) {
         match response {
-            IoResponse::Opened { tab, result, clone_bytes } => {
+            IoResponse::Opened { tab, result, clone_bytes, keep_view } => {
                 let loaded = result.map(|opened: OpenedFile| Loaded {
                     buffer: opened.buffer,
                     fingerprint: opened.fingerprint,
                     disk_fingerprint: opened.fingerprint,
                     cloned: opened.cloned,
+                    encoding: opened.encoding,
+                    lossy: opened.lossy,
                 });
-                self.finish_load(tab, loaded, false);
+                self.finish_load(tab, loaded, keep_view);
                 self.enforce_clone_cap(clone_bytes, tab);
             }
             IoResponse::Restored { tab, result, clone_bytes } => {
                 self.finish_restore(tab, result);
                 self.enforce_clone_cap(clone_bytes, tab);
             }
-            IoResponse::Saved { tab, path, snapshot, fingerprint, result } => {
-                self.finish_save(tab, path, snapshot, fingerprint, result);
+            IoResponse::Saved { tab, path, snapshot, format, fingerprint, result } => {
+                self.finish_save(SaveOutcome { tab, path, snapshot, format, fingerprint }, result);
             }
+            IoResponse::LineEndingsConverted(converted) => self.finish_line_endings(converted),
             IoResponse::SessionLoaded => self.apply_late_session(),
         }
     }
 
-    fn finish_save(
-        &self,
-        tab: TabId,
-        path: PathBuf,
-        snapshot: ed_core::Text,
-        fingerprint: Option<ed_io::Fingerprint>,
-        result: Result<(), IoError>,
-    ) {
-        if let Some(t) = self.ivars().state.borrow_mut().workspace.tab_mut(tab) {
-            t.document.saving = false;
-        }
-        if let Err(error) = result {
-            if let Some(t) = self.ivars().state.borrow_mut().workspace.tab_mut(tab) {
-                t.document.close_after_save = false;
-            }
-            dialogs::show_error(self.mtm(), "保存できませんでした", &error.to_string());
-            return;
-        }
-        let (close, buffer_id) = {
-            let mut state = self.ivars().state.borrow_mut();
-            let Some(t) = state.workspace.tab_mut(tab) else { return };
-            t.document.buffer.mark_saved(snapshot);
-            t.document.path = Some(path);
-            // ピースは開いた時のクローンを指したままなので、`fingerprint`（元ファイル）は変えない。
-            t.document.persist.disk_fingerprint = fingerprint;
-            // 保存前のジャーナルは消し、保存後の編集は次の flush でチェックポイントから書き直す。
-            t.document.persist.flushed_version = None;
-            (std::mem::take(&mut t.document.close_after_save) && !t.is_dirty(), t.document.persist.id.clone())
-        };
-        self.io().send(IoRequest::ClearJournal { id: buffer_id });
-        if close {
-            self.close_tab_now(tab);
-        } else {
-            self.after_change(false);
-        }
-    }
-
-    /// 読み込み（開く・復元）の完了。存在しないファイルは空の新規ファイルとして開き、他のエラーはタブを閉じて知らせる。
-    pub(crate) fn finish_load(&self, tab: TabId, result: Result<Loaded, IoError>, restored: bool) {
+    /// 読み込み（開く・復元・開き直し）の完了。存在しないファイルは空の新規ファイルとして開き、
+    /// 他のエラーはタブを閉じて知らせる。`keep_view` なら今の選択範囲とスクロールを保つ。
+    pub(crate) fn finish_load(&self, tab: TabId, result: Result<Loaded, IoError>, keep_view: bool) {
         let loaded = match result {
             Ok(loaded) => loaded,
             // 存在しないファイルは新規ファイルとして空で開く（保存すると作られる）。
-            Err(IoError::Io { source, .. }) if source.kind() == ErrorKind::NotFound => {
-                Loaded { buffer: Buffer::empty(), fingerprint: None, disk_fingerprint: None, cloned: false }
-            }
+            Err(IoError::Io { source, .. }) if source.kind() == ErrorKind::NotFound => Loaded::empty(),
             Err(error) => {
                 self.close_tab_now(tab);
                 dialogs::show_error(self.mtm(), "ファイルを開けませんでした", &error.to_string());
@@ -327,9 +257,9 @@ impl EditorView {
         };
         {
             let mut state = self.ivars().state.borrow_mut();
-            state.workspace.finish_loading(tab, loaded, restored);
+            state.workspace.finish_loading(tab, loaded, keep_view);
             #[cfg(debug_assertions)]
-            if let (false, Some(tab)) = (restored, state.workspace.tab_mut(tab)) {
+            if let (false, Some(tab)) = (keep_view, state.workspace.tab_mut(tab)) {
                 crate::frame_dump::type_debug_text(tab);
             }
         }

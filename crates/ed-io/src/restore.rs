@@ -8,9 +8,10 @@ use std::sync::Arc;
 
 use ed_core::{AddBuffer, Buffer, ByteSource, Text};
 
+use crate::encoding::{Encoding, encoding_for_name};
 use crate::error::IoError;
 use crate::journal::{read_add, read_latest};
-use crate::open::{content_range, load_source, map_file, open_utf8};
+use crate::open::{content_range, load_decoded, map_file, open_text};
 use crate::session_dir::SessionDir;
 use crate::session_file::{BufferRecord, Fingerprint};
 
@@ -30,7 +31,14 @@ pub struct RestoredBuffer {
     /// ディスク上のファイルを最後に確認した時。
     pub disk_fingerprint: Option<Fingerprint>,
     pub cloned: bool,
+    pub encoding: &'static Encoding,
+    pub lossy: bool,
     pub notice: Option<RestoreNotice>,
+}
+
+/// 記録した文字コード（なければ `None` で判定し直す）。
+fn recorded_encoding(record: &BufferRecord) -> Option<&'static Encoding> {
+    record.encoding.as_deref().and_then(encoding_for_name)
 }
 
 /// ワーカースレッドから呼ぶこと。
@@ -52,17 +60,22 @@ fn reopen(dir: &SessionDir, record: &BufferRecord, notice: Option<RestoreNotice>
             _ => {}
         }
     }
-    let Some(path) = &record.path else {
-        let buffer = Buffer::empty();
-        return Ok(RestoredBuffer { buffer, path: None, fingerprint: None, disk_fingerprint: None, cloned: false, notice });
+    let empty = |path: Option<PathBuf>| RestoredBuffer {
+        buffer: Buffer::empty(),
+        path,
+        fingerprint: None,
+        disk_fingerprint: None,
+        cloned: false,
+        encoding: recorded_encoding(record).unwrap_or(encoding_rs::UTF_8),
+        lossy: false,
+        notice,
     };
-    let opened = match open_utf8(path, &dir.clone_path(&record.id)) {
+    let Some(path) = &record.path else { return Ok(empty(None)) };
+    let opened = match open_text(path, &dir.clone_path(&record.id), recorded_encoding(record)) {
         Ok(opened) => opened,
         // 消された（または外部ボリュームが外れた）ファイルは、新規ファイルとして空で開く。通知は残す。
         Err(IoError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
-            let buffer = Buffer::empty();
-            let path = Some(path.clone());
-            return Ok(RestoredBuffer { buffer, path, fingerprint: None, disk_fingerprint: None, cloned: false, notice });
+            return Ok(empty(Some(path.clone())));
         }
         Err(error) => return Err(error),
     };
@@ -72,6 +85,8 @@ fn reopen(dir: &SessionDir, record: &BufferRecord, notice: Option<RestoreNotice>
         fingerprint: opened.fingerprint,
         disk_fingerprint: opened.fingerprint,
         cloned: opened.cloned,
+        encoding: opened.encoding,
+        lossy: opened.lossy,
         notice,
     })
 }
@@ -83,10 +98,11 @@ fn restore_edits(dir: &SessionDir, record: &BufferRecord) -> Result<Option<Resto
     let (original, cloned): (Option<Arc<dyn ByteSource>>, bool) = match map_file(&clone_path) {
         Ok(mapped) => (Some(Arc::new(mapped)), true),
         Err(_) => match (&record.path, current) {
-            // 元ファイルが開いた時のままなら、それを使ってクローンを作り直す。
+            // 元ファイルが開いた時のままなら、それを使ってクローンを作り直す（UTF-8 以外は同じ文字コードで変換し直す）。
             (Some(path), Some(now)) if Some(now) == record.fingerprint => {
-                let (source, cloned) = load_source(path, now.len, &clone_path)?;
-                (Some(source), cloned)
+                let encoding = recorded_encoding(record).or(Some(encoding_rs::UTF_8));
+                let decoded = load_decoded(path, now.len, &clone_path, encoding)?;
+                (Some(decoded.source), decoded.cloned)
             }
             _ => (None, false),
         },
@@ -111,6 +127,8 @@ fn restore_edits(dir: &SessionDir, record: &BufferRecord) -> Result<Option<Resto
         fingerprint: record.fingerprint,
         disk_fingerprint: disk,
         cloned,
+        encoding: recorded_encoding(record).unwrap_or(encoding_rs::UTF_8),
+        lossy: record.lossy,
         notice: changed.then_some(RestoreNotice::ChangedOnDisk),
     }))
 }

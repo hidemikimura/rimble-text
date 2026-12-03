@@ -3,7 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use ed_core::{EditKind, LineEnding, Selections};
-use ed_io::{IoError, SessionDir, open_utf8, save_utf8};
+use ed_io::{IoError, SessionDir, open_text};
 
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("ed-io-test-{name}-{}", std::process::id()));
@@ -24,7 +24,7 @@ fn opens_edits_and_saves_round_trip() {
     fs::write(&path, "line1\r\nline2\r\n日本語").unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
 
-    let mut opened = open_utf8(&path, &session.clone_path("a")).unwrap();
+    let mut opened = open_text(&path, &session.clone_path("a"), None).unwrap();
     assert_eq!(opened.buffer.line_ending, LineEnding::CrLf);
     assert_eq!(opened.buffer.text().line_count(), 3);
     assert!(opened.cloned);
@@ -36,7 +36,7 @@ fn opens_edits_and_saves_round_trip() {
     fs::write(&path, "changed outside").unwrap();
     assert_eq!(content(opened.buffer.text()), "Xline1\r\nline2\r\n日本語");
 
-    save_utf8(&path, opened.buffer.text(), false).unwrap();
+    ed_io::save_text(&path, opened.buffer.text(), utf8(false)).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "Xline1\r\nline2\r\n日本語");
     assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o640);
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 2, "no temp files left (a.txt + session)");
@@ -48,24 +48,24 @@ fn keeps_bom_and_handles_empty_files() {
     let session = SessionDir::at(dir.join("session"));
     let bom = dir.join("bom.txt");
     fs::write(&bom, b"\xEF\xBB\xBFabc").unwrap();
-    let opened = open_utf8(&bom, &session.clone_path("bom")).unwrap();
+    let opened = open_text(&bom, &session.clone_path("bom"), None).unwrap();
     assert!(opened.buffer.has_bom);
     assert_eq!(content(opened.buffer.text()), "abc");
-    save_utf8(&bom, opened.buffer.text(), true).unwrap();
+    ed_io::save_text(&bom, opened.buffer.text(), utf8(true)).unwrap();
     assert_eq!(fs::read(&bom).unwrap(), b"\xEF\xBB\xBFabc");
 
     let empty = dir.join("empty.txt");
     fs::write(&empty, b"").unwrap();
-    assert_eq!(open_utf8(&empty, &session.clone_path("empty")).unwrap().buffer.text().len(), 0);
+    assert_eq!(open_text(&empty, &session.clone_path("empty"), None).unwrap().buffer.text().len(), 0);
 }
 
 #[test]
-fn rejects_invalid_utf8_and_directories() {
+fn rejects_directories() {
     let dir = temp_dir("invalid");
     let session = SessionDir::at(dir.join("session"));
-    let sjis = dir.join("sjis.txt");
-    fs::write(&sjis, b"ab\x82\xa0").unwrap();
-    assert!(matches!(open_utf8(&sjis, &session.clone_path("sjis")), Err(IoError::NotUtf8 { byte_offset: 2, .. })));
-    assert!(matches!(open_utf8(&dir, &session.clone_path("dir")), Err(IoError::IsDirectory(_))));
-    assert!(!session.clone_path("sjis").exists(), "clone of a rejected file is removed");
+    assert!(matches!(open_text(&dir, &session.clone_path("dir"), None), Err(IoError::IsDirectory(_))));
+}
+
+fn utf8(with_bom: bool) -> ed_io::SaveFormat {
+    ed_io::SaveFormat { encoding: ed_io::encoding_for_name("UTF-8").unwrap(), with_bom, replace_unmappable: false }
 }

@@ -9,10 +9,12 @@ use std::thread;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use dispatch2::DispatchQueue;
-use ed_core::Text;
+use std::sync::Arc;
+
+use ed_core::{LineEnding, Text, convert_line_endings};
 use ed_io::{
-    BufferRecord, Fingerprint, IoError, OpenedFile, RestoredBuffer, SessionData, SessionDir, append_add,
-    append_checkpoint, open_utf8, read_session, restore_buffer, save_utf8, write_session,
+    BufferRecord, Encoding, Fingerprint, IoError, OpenedFile, RestoredBuffer, SaveFormat, SessionData, SessionDir,
+    append_add, append_checkpoint, open_text, read_session, restore_buffer, save_text, write_session,
 };
 
 use crate::session::BufferFlush;
@@ -24,19 +26,54 @@ pub const SESSION_DIR_ENV: &str = "RIMBLE_SESSION_DIR";
 
 pub enum IoRequest {
     /// 起動時に1回。セッションを読み、アクティブなタブを復元して `reply` へ返す。
-    LoadSession { reply: Sender<SessionLoad> },
-    Open { tab: TabId, path: PathBuf, buffer_id: String },
-    Restore { tab: TabId, record: BufferRecord },
-    Save { tab: TabId, path: PathBuf, text: Text, with_bom: bool },
+    LoadSession {
+        reply: Sender<SessionLoad>,
+    },
+    /// `encoding` があればその文字コードで開く（なければ判定する）。
+    /// `keep_view` は応答へそのまま返す（開き直しで選択範囲とスクロールを保つ）。
+    Open {
+        tab: TabId,
+        path: PathBuf,
+        buffer_id: String,
+        encoding: Option<&'static Encoding>,
+        keep_view: bool,
+    },
+    Restore {
+        tab: TabId,
+        record: BufferRecord,
+    },
+    Save {
+        tab: TabId,
+        path: PathBuf,
+        text: Text,
+        format: SaveFormat,
+    },
+    /// 改行コードを変換した全文を作る（O(n)）。`base` は追記バッファの今の末尾。
+    ConvertLineEndings {
+        tab: TabId,
+        text: Text,
+        base: u64,
+        ending: LineEnding,
+    },
     /// 追記ファイル・ジャーナル・session.json を書く。`done` があれば書き終えたら知らせる（終了時）。
-    Flush { buffers: Vec<BufferFlush>, session: Option<SessionData>, done: Option<Sender<()>> },
+    Flush {
+        buffers: Vec<BufferFlush>,
+        session: Option<SessionData>,
+        done: Option<Sender<()>>,
+    },
     /// 閉じたタブのクローン・追記ファイル・ジャーナルを消す。
-    DeleteBuffer { id: String },
+    DeleteBuffer {
+        id: String,
+    },
     /// クローンの容量の上限を超えたので、未編集のタブのクローンを手放す。
-    DropClone { id: String },
+    DropClone {
+        id: String,
+    },
     /// 保存した後、それより前のジャーナルを消す（保存後に落ちた時、保存前の内容を黙って戻さないため）。
     /// 追記ファイルは通し位置を保つため残す。
-    ClearJournal { id: String },
+    ClearJournal {
+        id: String,
+    },
 }
 
 pub struct SessionLoad {
@@ -47,12 +84,40 @@ pub struct SessionLoad {
 
 pub enum IoResponse {
     /// `clone_bytes` は開いた後のクローンの合計サイズ（容量の上限の判定用）。
-    Opened { tab: TabId, result: Result<OpenedFile, IoError>, clone_bytes: u64 },
-    Restored { tab: TabId, result: Result<RestoredBuffer, IoError>, clone_bytes: u64 },
+    Opened {
+        tab: TabId,
+        result: Result<OpenedFile, IoError>,
+        clone_bytes: u64,
+        keep_view: bool,
+    },
+    Restored {
+        tab: TabId,
+        result: Result<RestoredBuffer, IoError>,
+        clone_bytes: u64,
+    },
     /// `snapshot` は保存した内容。保存中に編集が続いても、保存済みの印はこの版に付ける。
-    Saved { tab: TabId, path: PathBuf, snapshot: Text, fingerprint: Option<Fingerprint>, result: Result<(), IoError> },
+    Saved {
+        tab: TabId,
+        path: PathBuf,
+        snapshot: Text,
+        format: SaveFormat,
+        fingerprint: Option<Fingerprint>,
+        result: Result<(), IoError>,
+    },
+    LineEndingsConverted(ConvertedText),
     /// 起動時のセッションが待ち時間を過ぎてから届いた。
     SessionLoaded,
+}
+
+/// 改行コードを変換した全文。`segment` を追記バッファの `base` から足すと `text` が参照する内容になる。
+pub struct ConvertedText {
+    pub tab: TabId,
+    pub segment: Arc<[u8]>,
+    pub base: u64,
+    /// 変換した元の内容（今の内容と同じものでなければ、編集・開き直しの後なので捨てて依頼し直す）。
+    pub original: Text,
+    pub text: Text,
+    pub ending: LineEnding,
 }
 
 pub struct IoWorker {
@@ -103,21 +168,27 @@ impl Worker {
                 self.load_session(&reply);
                 None
             }
-            IoRequest::Open { tab, path, buffer_id } => {
+            IoRequest::Open { tab, path, buffer_id, encoding, keep_view } => {
                 let _span = signpost::interval(c"open file");
-                let result = open_utf8(&path, &self.dir.clone_path(&buffer_id));
-                Some(IoResponse::Opened { tab, result, clone_bytes: self.dir.clone_bytes() })
+                let result = open_text(&path, &self.dir.clone_path(&buffer_id), encoding);
+                Some(IoResponse::Opened { tab, result, clone_bytes: self.dir.clone_bytes(), keep_view })
             }
             IoRequest::Restore { tab, record } => {
                 let _span = signpost::interval(c"restore buffer");
                 let result = restore_buffer(&self.dir, &record);
                 Some(IoResponse::Restored { tab, result, clone_bytes: self.dir.clone_bytes() })
             }
-            IoRequest::Save { tab, path, text, with_bom } => {
+            IoRequest::Save { tab, path, text, format } => {
                 let _span = signpost::interval(c"save file");
-                let result = save_utf8(&path, &text, with_bom);
+                let result = save_text(&path, &text, format);
                 let fingerprint = Fingerprint::of(&path);
-                Some(IoResponse::Saved { tab, path, snapshot: text, fingerprint, result })
+                Some(IoResponse::Saved { tab, path, snapshot: text, format, fingerprint, result })
+            }
+            IoRequest::ConvertLineEndings { tab, text: original, base, ending } => {
+                let _span = signpost::interval(c"convert line endings");
+                let segment: Arc<[u8]> = convert_line_endings(&original, ending).into();
+                let text = Text::from_added(Arc::clone(&segment), base);
+                Some(IoResponse::LineEndingsConverted(ConvertedText { tab, segment, base, original, text, ending }))
             }
             IoRequest::Flush { buffers, session, done } => {
                 self.flush(buffers, session.as_ref());

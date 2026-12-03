@@ -10,6 +10,7 @@ mod editor_actions;
 mod editor_mouse;
 mod editor_state;
 mod editor_view;
+mod encoding_actions;
 #[cfg(debug_assertions)]
 mod frame_dump;
 mod glyph_atlas;
@@ -24,11 +25,13 @@ mod persistence;
 mod renderer;
 #[cfg(debug_assertions)]
 mod sample_text;
+mod save_actions;
 mod scene;
-mod session;
 mod scene_chrome;
+mod session;
 mod signpost;
 mod startup;
+mod status_bar;
 mod tab_bar;
 mod text_layout;
 mod utf16;

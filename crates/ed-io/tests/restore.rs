@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use ed_core::{Buffer, EditKind, Selections};
 use ed_io::{
-    BufferRecord, LineEndingRecord, RestoreNotice, SessionDir, append_add, append_checkpoint, open_utf8, restore_buffer,
+    BufferRecord, LineEndingRecord, RestoreNotice, SessionDir, append_add, append_checkpoint, open_text, restore_buffer,
 };
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -39,6 +39,8 @@ fn record(id: &str, path: Option<&Path>, buffer: &Buffer, fingerprint: Option<ed
         line_ending: buffer.line_ending.into(),
         fingerprint,
         disk_fingerprint: fingerprint,
+        encoding: None,
+        lossy: false,
     }
 }
 
@@ -49,7 +51,7 @@ fn restores_unsaved_edits_of_a_file_even_if_it_changed_on_disk() {
     session.create_dirs().unwrap();
     let path = dir.join("a.txt");
     fs::write(&path, "\u{FEFF}one\r\ntwo\r\n").unwrap();
-    let mut opened = open_utf8(&path, &session.clone_path("a")).unwrap();
+    let mut opened = open_text(&path, &session.clone_path("a"), None).unwrap();
     type_text(&mut opened.buffer, 3, " 一");
     flush(&session, "a", &mut opened.buffer);
     type_text(&mut opened.buffer, 0, ">");
@@ -101,7 +103,7 @@ fn clean_tabs_reopen_from_disk_and_missing_clone_falls_back_to_unchanged_origina
     session.create_dirs().unwrap();
     let path = dir.join("b.txt");
     fs::write(&path, "abc").unwrap();
-    let mut opened = open_utf8(&path, &session.clone_path("b")).unwrap();
+    let mut opened = open_text(&path, &session.clone_path("b"), None).unwrap();
     let clean = record("b", Some(&opened.path), &opened.buffer, opened.fingerprint);
     type_text(&mut opened.buffer, 3, "d");
     flush(&session, "b", &mut opened.buffer);
@@ -128,11 +130,11 @@ fn saving_updates_the_disk_fingerprint_and_clean_reopen_starts_a_fresh_journal()
     session.create_dirs().unwrap();
     let path = dir.join("c.txt");
     fs::write(&path, "one").unwrap();
-    let mut opened = open_utf8(&path, &session.clone_path("c")).unwrap();
+    let mut opened = open_text(&path, &session.clone_path("c"), None).unwrap();
     type_text(&mut opened.buffer, 3, " two");
     flush(&session, "c", &mut opened.buffer);
     // このアプリで保存した後にさらに編集した。ピースは引き続きクローンを指す。
-    ed_io::save_utf8(&path, opened.buffer.text(), false).unwrap();
+    ed_io::save_text(&path, opened.buffer.text(), utf8(false)).unwrap();
     type_text(&mut opened.buffer, 0, "0 ");
     flush(&session, "c", &mut opened.buffer);
     let rec = BufferRecord {
@@ -158,11 +160,15 @@ fn deleted_file_reopens_empty_and_keeps_the_lost_edits_notice() {
     session.create_dirs().unwrap();
     let path = dir.join("d.txt");
     fs::write(&path, "data").unwrap();
-    let opened = open_utf8(&path, &session.clone_path("d")).unwrap();
+    let opened = open_text(&path, &session.clone_path("d"), None).unwrap();
     let rec = BufferRecord { dirty: true, ..record("d", Some(&opened.path), &opened.buffer, opened.fingerprint) };
     fs::remove_file(&path).unwrap();
     fs::remove_file(session.clone_path("d")).unwrap();
     let restored = restore_buffer(&session, &rec).unwrap();
     assert_eq!((content(&restored.buffer).as_str(), restored.notice), ("", Some(RestoreNotice::EditsLost)));
     assert_eq!(restored.path, Some(opened.path));
+}
+
+fn utf8(with_bom: bool) -> ed_io::SaveFormat {
+    ed_io::SaveFormat { encoding: ed_io::encoding_for_name("UTF-8").unwrap(), with_bom, replace_unmappable: false }
 }

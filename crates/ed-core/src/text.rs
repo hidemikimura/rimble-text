@@ -43,6 +43,14 @@ impl Text {
         Self { root: tree::build(split_into_pieces(&source, range)) }
     }
 
+    /// 追記バッファの専用セグメント（通し位置 `base` から）全体を内容とするテキスト。
+    /// 改行コードの変換など、ワーカーで全文を作り直す時に使う（O(n) なのでメインスレッドで呼ばない）。
+    pub fn from_added(segment: Arc<[u8]>, base: u64) -> Self {
+        let len = segment.len();
+        let source = Source::Added { segment, base };
+        Self { root: tree::build(split_into_pieces(&source, 0..len)) }
+    }
+
     /// 永続化用のピース列（ジャーナルのチェックポイント）。O(ピース数)。
     pub fn piece_refs(&self) -> Vec<PieceRef> {
         let mut refs = Vec::new();
@@ -184,6 +192,12 @@ impl Text {
     /// 先頭から `offset` までの集計値。
     pub fn prefix_summary(&self, offset: usize) -> TextSummary {
         prefix_summary(&self.root, offset.min(self.len()))
+    }
+
+    /// `range` の文字数（CRLF は1文字）。O(log n)。範囲の端が CRLF の間にある時は数えない前提。
+    pub fn char_count(&self, range: Range<usize>) -> usize {
+        let end = self.prefix_summary(range.end).chars;
+        end.saturating_sub(self.prefix_summary(range.start.min(range.end)).chars)
     }
 
     pub fn offset_to_utf16(&self, offset: usize) -> usize {

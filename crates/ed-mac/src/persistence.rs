@@ -79,7 +79,8 @@ impl EditorView {
             let mut state = self.ivars().state.borrow_mut();
             state.workspace.restore_session(&data);
             // 先に開いたタブと重なってアクティブなタブを足さなかった場合は、復元結果を使わない。
-            let matches = state.workspace.active().document.pending_restore.as_ref().map(|r| &r.id) == expected.as_ref();
+            let matches =
+                state.workspace.active().document.pending_restore.as_ref().map(|r| &r.id) == expected.as_ref();
             let result = load.active.filter(|_| matches);
             result.and_then(|result| state.workspace.take_pending_restore().map(|(tab, _)| (tab, result)))
         };
@@ -119,6 +120,8 @@ impl EditorView {
             fingerprint: restored.fingerprint,
             disk_fingerprint: restored.disk_fingerprint,
             cloned: restored.cloned,
+            encoding: restored.encoding,
+            lossy: restored.lossy,
         };
         self.finish_load(tab, Ok(loaded), true);
         if let Some(notice) = notice {
