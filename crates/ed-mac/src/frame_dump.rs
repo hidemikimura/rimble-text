@@ -2,6 +2,9 @@
 //!
 //! `RIMBLE_DUMP_FRAME=/path/to/frame.bmp` で描いたフレームを毎回そのファイルに上書きする。
 //! `RIMBLE_DEMO_MARKED=1` で未確定文字列（IME 変換中）を模擬した状態から始める。
+//! `RIMBLE_DEBUG_TYPE=文字列` で、起動時の無題タブと開いた各ファイルの先頭にその文字列を入力する
+//! （キー入力を送れない環境で、未保存復元を `kill -9` まで通して確かめるため）。
+//! `RIMBLE_DEBUG_QUIT_AFTER_SECS=秒` で、その秒数の後に通常の終了（Cmd+Q と同じ `terminate:`）をする。
 
 use std::fs;
 use std::io;
@@ -13,6 +16,8 @@ use objc2_metal::{MTLOrigin, MTLRegion, MTLSize, MTLTexture};
 
 pub const DUMP_FRAME_ENV: &str = "RIMBLE_DUMP_FRAME";
 pub const DEMO_MARKED_ENV: &str = "RIMBLE_DEMO_MARKED";
+pub const DEBUG_TYPE_ENV: &str = "RIMBLE_DEBUG_TYPE";
+pub const DEBUG_QUIT_AFTER_ENV: &str = "RIMBLE_DEBUG_QUIT_AFTER_SECS";
 
 const BMP_HEADER_SIZE: u32 = 14 + 40;
 const BYTES_PER_PIXEL: usize = 4;
@@ -75,6 +80,24 @@ pub fn fill_demo(tab: &mut crate::workspace::Tab) {
         0,
     );
     tab.view.marked = Some(crate::ime::MarkedText::new("にほんごにゅうりょく".into(), 0..4));
+}
+
+/// `RIMBLE_DEBUG_TYPE` の文字列をキャレット位置に入力する（通常の編集と同じ経路）。
+pub fn type_debug_text(tab: &mut crate::workspace::Tab) {
+    if let Ok(text) = std::env::var(DEBUG_TYPE_ENV) {
+        crate::editing::type_text(tab, &text, std::time::Instant::now());
+    }
+}
+
+/// `RIMBLE_DEBUG_QUIT_AFTER_SECS` が設定されていれば、その秒数の後に `terminate:` を予約する。
+pub fn schedule_debug_quit() {
+    let Some(secs) = std::env::var(DEBUG_QUIT_AFTER_ENV).ok().and_then(|v| v.parse::<f64>().ok()) else { return };
+    let when = dispatch2::DispatchTime::try_from(std::time::Duration::from_secs_f64(secs.max(0.0)));
+    let _ = dispatch2::DispatchQueue::main().after(when.unwrap_or(dispatch2::DispatchTime::NOW), || {
+        if let Some(mtm) = objc2_foundation::MainThreadMarker::new() {
+            objc2_app_kit::NSApplication::sharedApplication(mtm).terminate(None);
+        }
+    });
 }
 
 #[cfg(test)]

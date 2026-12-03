@@ -7,8 +7,9 @@ Rust製の macOS 用テキストエディタ（Sublime Text 風）。設計は [
 
 - **M0 技術検証: 完了（2026-12-03）** — ウィンドウ、CoreText＋Metal の自前描画、縦スクロール、IME（NSTextInputClient）、起動時間計測。
 - **M1 編集の核: 完了（2026-12-03）** — 永続ピースツリー（mmap 対応）、基本編集・複数カーソル・Undo、UTF-8 読み書き（APFS クローン＋mmap、原子的保存）、タブ。
-- 次: **M2 未保存復元**（セッション、ジャーナル、APFS クローンの保持）。着手前にユーザー確認が必要な事項がある（M1 報告を参照）。
-- 手動確認手順: 編集とタブ [docs/manual-test-m1.md](docs/manual-test-m1.md)、日本語入力 [docs/manual-test-ime.md](docs/manual-test-ime.md)
+- **M2 未保存復元: 完了（2026-12-03）** — セッション（session.json）、追記ファイル＋ジャーナル、APFS クローンの保持、終了確認の廃止、遅延復元。設計との差は DESIGN.md 6章「実装上の補足」。
+- 次: **M3 文字コード**（判定・変換・指定して開き直す／保存。Shift_JIS / EUC-JP / UTF-16 の往復でバイト一致）。
+- 手動確認手順: 編集とタブ [docs/manual-test-m1.md](docs/manual-test-m1.md)、日本語入力 [docs/manual-test-ime.md](docs/manual-test-ime.md)、未保存復元 [docs/manual-test-m2.md](docs/manual-test-m2.md)
 
 ## 絶対ルール
 
@@ -45,6 +46,10 @@ scripts/bench-startup.sh 10               # 起動→最初のフレーム表示
 | `RIMBLE_STARTUP_TRACE=1` | 起動の各段階の経過時間を標準エラーへ出す |
 | `RIMBLE_DUMP_FRAME=/path/x.bmp` | デバッグビルドのみ。描いたフレームを毎回 BMP に上書きする（`sips -s format png` で変換）。ファイルを開いた後の画面も確かめられる |
 | `RIMBLE_DEMO_MARKED=1` | デバッグビルドのみ。サンプル文書・選択範囲・複数カーソル・IME 変換中の状態で起動 |
+| `RIMBLE_SESSION_DIR=/path` | セッションの保存先を変える（既定は `~/Library/Application Support/Rimble Text/session/`）。確認やテストで普段のセッションを汚さないために使う |
+| `RIMBLE_FLUSH_INTERVAL_SECS=2` | 未保存の編集をジャーナルへ書き出す間隔（既定30秒） |
+| `RIMBLE_DEBUG_TYPE=文字列` | デバッグビルドのみ。起動時の無題タブと開いた各ファイルにその文字列を入力する（キー入力を送れない環境での `kill -9` 復元の確認用） |
+| `RIMBLE_DEBUG_QUIT_AFTER_SECS=2` | デバッグビルドのみ。指定秒後に通常の終了（Cmd+Q と同じ経路）をする |
 
 コマンドライン引数のファイルを開く（`rimble-text a.txt b.txt`）。存在しないパスは空の新規ファイルとして開く。
 
@@ -54,8 +59,8 @@ os_signpost は Instruments の Points of Interest（サブシステム `io.rimb
 
 | クレート | 状態 |
 | --- | --- |
-| ed-core | M1 実装。std のみ。`Text`（永続ピースツリー）、`Buffer`（Undo・保存済み判定）、`Selections`、`edit_selections` |
-| ed-io | M1 実装。`open_utf8`（clonefile→mmap、64MB 以下はクローン不可なら読み込み）、`save_utf8`（一時ファイル→fsync→rename） |
+| ed-core | M2 実装。std のみ。`Text`（永続ピースツリー。`piece_refs`/`from_piece_refs` でジャーナルから組み直す）、`Buffer`（Undo・保存済み判定・未書き出しの追記内容）、`Selections`、`edit_selections` |
+| ed-io | M2 実装。`open_utf8`（セッションの `clones/<id>` へ clonefile→mmap。クローン不可なら64MB 以下はコピー）、`save_utf8`（一時ファイル→fsync→rename）、`SessionDir`・`journal`（追記ファイル＋CRC 付きチェックポイント）・`session_file`（session.json）・`restore_buffer` |
 | ed-json / ed-search / ed-cli | 雛形のみ（M3 以降） |
 | ed-mac | AppKit シェル・描画・入力・タブ |
 | ed-app | バイナリ `rimble-text` |
@@ -64,9 +69,9 @@ ed-mac の主なファイル:
 
 - 起動とメニュー: `app.rs`（デリゲート・ウィンドウ）、`menu.rs`
 - ビュー: `editor_view.rs`（NSView＋NSTextInputClient）、`editor_mouse.rs`、`editor_actions.rs`（ファイル・タブ・クリップボード・I/O 応答）
-- 状態とロジック（AppKit 非依存でテストあり）: `editor_state.rs`、`workspace.rs`（タブ＝文書＋ビュー）、`editing.rs`、`motion.rs`、`commands.rs`（セレクタ名→コマンド）、`ime.rs`（未確定文字列を含む UTF-16 座標）、`tab_bar.rs`、`viewport.rs`
+- 状態とロジック（AppKit 非依存でテストあり）: `editor_state.rs`、`workspace.rs`（タブ＝文書＋ビュー、復元待ちのタブ）、`session.rs`（session.json の組み立てと flush する差分の収集）、`editing.rs`、`motion.rs`、`commands.rs`（セレクタ名→コマンド）、`ime.rs`（未確定文字列を含む UTF-16 座標）、`tab_bar.rs`、`viewport.rs`
 - 描画: `scene.rs`／`scene_chrome.rs`（1フレーム分の矩形列）、`text_layout.rs`（CoreText）、`metrics.rs`（書記素境界）、`glyph_atlas.rs`、`renderer.rs`/`gpu.rs`/`shaders/text.metal`
-- I/O: `io_worker.rs`（I/O 専用スレッド。初回の要求で起動し、結果はメインキューへ戻す）、`dialogs.rs`、`pasteboard.rs`
+- I/O: `io_worker.rs`（I/O 専用スレッド。起動時にセッションを読むため `run()` の最初で起こし、結果はメインキューへ戻す）、`persistence.rs`（セッション書き出しの予約・flush・起動時の復元・通知・クローン容量の上限）、`dialogs.rs`、`pasteboard.rs`
 
 描画は `request_redraw()` がランループに1回だけ予約する方式（AppKit の `setNeedsDisplay`→`updateLayer` には頼らない。M0 で、非アクティブな Space にあるウィンドウでは `updateLayer` が呼ばれないことを確認したため）。最初のフレームは `app.run()` の前に直接描く。
 

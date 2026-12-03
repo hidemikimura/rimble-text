@@ -245,3 +245,11 @@ pub fn for_each_chunk<'a>(node: &'a Node, range: Range<usize>, visit: &mut impl 
         }
     }
 }
+
+/// 葉のピースを先頭から順に訪問する。
+pub fn for_each_piece(node: &Node, visit: &mut impl FnMut(&Piece)) {
+    match &node.kind {
+        NodeKind::Leaf(pieces) => pieces.iter().for_each(&mut *visit),
+        NodeKind::Internal(children) => children.iter().for_each(|c| for_each_piece(c, visit)),
+    }
+}

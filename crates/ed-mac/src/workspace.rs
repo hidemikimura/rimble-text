@@ -1,12 +1,15 @@
 //! タブの集合。各タブは文書（Buffer とファイルパス）とビュー（選択・スクロール・未確定文字列）を持つ。
 //!
 //! 画面分割（同じ文書を複数のビューで表示）は M1 の範囲外なので、文書はタブが所有する。
+//! セッションから戻したタブは、選択されるまで中身を読まない（`pending_restore`）。
 
 use std::path::{Path, PathBuf};
 
-use ed_core::{Buffer, Selections};
+use ed_core::{Buffer, Selection, Selections};
+use ed_io::{BufferRecord, Fingerprint, SessionData, TabRecord};
 
 use crate::ime::MarkedText;
+use crate::session::new_buffer_id;
 use crate::viewport::Viewport;
 
 /// 無題タブの表示名。
@@ -24,6 +27,35 @@ pub struct Document {
     pub close_after_save: bool,
     /// 保存を I/O スレッドへ依頼中（完了までは次の保存を受け付けない。保存先が食い違わないように）。
     pub saving: bool,
+    pub persist: Persist,
+    /// セッションから戻すタブで、まだ中身を読んでいない（選択された時に I/O スレッドで復元する）。
+    /// 読み終わるまで残し、その間の session.json にはこの記録を書く（復元中の終了で編集を失わないように）。
+    pub pending_restore: Option<BufferRecord>,
+    /// `pending_restore` の復元を I/O スレッドへ依頼済み（失敗した時も、再起動まで依頼し直さない）。
+    pub restore_requested: bool,
+}
+
+/// 未保存復元のための状態（セッションのバッファ ID と、ジャーナルへの書き出し状況）。
+#[derive(Clone, Debug, Default)]
+pub struct Persist {
+    /// クローン・追記ファイル・ジャーナルのファイル名。
+    pub id: String,
+    /// ピースが参照している元ファイル（開いた時点）。
+    pub fingerprint: Option<Fingerprint>,
+    /// ディスク上のファイルを最後に確認した時（開いた時か保存した時）。
+    pub disk_fingerprint: Option<Fingerprint>,
+    /// セッションディレクトリにクローンを残している。
+    pub cloned: bool,
+    /// ジャーナルに書き出し済みの版（`Buffer::version`）。
+    pub flushed_version: Option<u64>,
+}
+
+/// I/O スレッドで読み込んだ（または復元した）文書。
+pub struct Loaded {
+    pub buffer: Buffer,
+    pub fingerprint: Option<Fingerprint>,
+    pub disk_fingerprint: Option<Fingerprint>,
+    pub cloned: bool,
 }
 
 pub struct View {
@@ -47,8 +79,9 @@ impl Tab {
             .map_or_else(|| UNTITLED.to_owned(), |name| name.to_string_lossy().into_owned())
     }
 
+    /// 未保存の変更があるか。まだ読んでいない復元タブはセッションの記録に従う。
     pub fn is_dirty(&self) -> bool {
-        self.document.buffer.is_dirty()
+        self.document.pending_restore.as_ref().map_or_else(|| self.document.buffer.is_dirty(), |record| record.dirty)
     }
 
     /// 無題・未編集・空で、ファイルを開いたら置き換えてよいタブか。
@@ -90,6 +123,10 @@ impl Workspace {
 
     pub fn active_mut(&mut self) -> &mut Tab {
         &mut self.tabs[self.active]
+    }
+
+    pub fn tabs_mut(&mut self) -> impl Iterator<Item = &mut Tab> {
+        self.tabs.iter_mut()
     }
 
     pub fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
@@ -142,27 +179,83 @@ impl Workspace {
     }
 
     /// 読み込み完了。タブが閉じられていたら何もしない。
-    pub fn finish_loading(&mut self, id: TabId, buffer: Buffer) {
-        if let Some(tab) = self.tab_mut(id) {
-            tab.document.buffer = buffer;
-            tab.document.loading = false;
-            tab.view.selections = Selections::caret(0);
-        }
+    /// 新しく開いた文書はキャレットを先頭に、復元した文書はセッションの選択範囲とスクロールを（範囲内に収めて）使う。
+    pub fn finish_loading(&mut self, id: TabId, loaded: Loaded, restored: bool) {
+        let Some(tab) = self.tab_mut(id) else { return };
+        let Loaded { buffer, fingerprint, disk_fingerprint, cloned } = loaded;
+        tab.document.pending_restore = None;
+        tab.document.restore_requested = false;
+        let flushed_version = (restored && buffer.is_dirty()).then(|| buffer.version());
+        let persist = Persist { id: std::mem::take(&mut tab.document.persist.id), fingerprint, disk_fingerprint, cloned, flushed_version };
+        tab.document.persist = persist;
+        tab.document.buffer = buffer;
+        tab.document.loading = false;
+        let text = tab.document.buffer.text();
+        tab.view.selections = if restored {
+            tab.view.selections.map(|s| Selection::new(text.clamp_offset(s.anchor), text.clamp_offset(s.head)))
+        } else {
+            Selections::caret(0)
+        };
+        tab.view.viewport = tab.view.viewport.scrolled_by(0.0, text.line_count());
     }
 
-    /// タブを閉じる。最後の1つを閉じたら無題タブを残す。
-    pub fn close(&mut self, index: usize) {
-        if index >= self.tabs.len() {
+    /// アクティブなタブが復元待ちで未依頼なら、その記録を返して依頼済みにする（呼んだ側が I/O スレッドへ依頼する）。
+    pub fn take_pending_restore(&mut self) -> Option<(TabId, BufferRecord)> {
+        let tab = self.active_mut();
+        if tab.document.restore_requested {
+            return None;
+        }
+        let record = tab.document.pending_restore.clone()?;
+        tab.document.restore_requested = true;
+        Some((tab.id, record))
+    }
+
+    /// セッションのタブを末尾に足す（未編集の無題タブ1つだけなら置き換える）。中身は選択された時に読む。
+    pub fn restore_session(&mut self, data: &SessionData) {
+        let replace = self.tabs.len() == 1 && self.tabs[0].is_pristine();
+        let active_id = data.tabs.get(data.active).map(|t| t.buffer.id.clone());
+        // 起動が遅れて先に開いたファイルと同じパスのタブは足さない（同じファイルを2つのタブで開かない）。
+        let already_open = |record: &&TabRecord| {
+            let path = record.buffer.path.as_deref();
+            path.is_some() && self.tabs.iter().any(|t| t.document.path.as_deref() == path)
+        };
+        let records: Vec<TabRecord> = data.tabs.iter().filter(|r| !already_open(r)).cloned().collect();
+        if records.is_empty() {
             return;
         }
-        self.tabs.remove(index);
+        let restored: Vec<Tab> = records.iter().map(|record| self.restored_tab(record)).collect();
+        if replace {
+            self.tabs.clear();
+        }
+        let offset = self.tabs.len();
+        self.tabs.extend(restored);
+        let active = records.iter().position(|r| Some(&r.buffer.id) == active_id.as_ref()).unwrap_or(0);
+        self.active = offset + active;
+    }
+
+    fn restored_tab(&mut self, record: &TabRecord) -> Tab {
+        let mut tab = self.make_tab(Buffer::empty(), record.buffer.path.clone(), true);
+        tab.document.persist.id = record.buffer.id.clone();
+        tab.document.pending_restore = Some(record.buffer.clone());
+        let selections = record.selections.iter().map(|&(anchor, head)| Selection::new(anchor, head)).collect();
+        tab.view.selections = Selections::from_vec(selections, record.primary);
+        tab.view.viewport.scroll_x = record.scroll_x.max(0.0);
+        tab.view.viewport.scroll_y = record.scroll_y.max(0.0);
+        tab
+    }
+
+    /// タブを閉じ、閉じたタブのバッファ ID を返す。最後の1つを閉じたら無題タブを残す。
+    pub fn close(&mut self, index: usize) -> Option<String> {
+        if index >= self.tabs.len() {
+            return None;
+        }
+        let closed = self.tabs.remove(index);
         if self.tabs.is_empty() {
             self.new_untitled();
-            return;
-        }
-        if self.active > index || self.active >= self.tabs.len() {
+        } else if self.active > index || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1);
         }
+        Some(closed.document.persist.id)
     }
 
     /// タブを `from` から `to` の位置へ動かす（ドラッグでの並べ替え）。
@@ -181,7 +274,16 @@ impl Workspace {
         let viewport = Viewport::new(self.line_height).with_view_size(self.view_size.0, self.view_size.1);
         Tab {
             id: TabId(self.next_id),
-            document: Document { buffer, path, loading, close_after_save: false, saving: false },
+            document: Document {
+                buffer,
+                path,
+                loading,
+                close_after_save: false,
+                saving: false,
+                persist: Persist { id: new_buffer_id(), ..Persist::default() },
+                pending_restore: None,
+                restore_requested: false,
+            },
             view: View { selections: Selections::caret(0), viewport, marked: None },
         }
     }
@@ -196,6 +298,74 @@ mod tests {
 
     fn ws() -> Workspace {
         Workspace::new(20.0)
+    }
+
+    fn loaded(buffer: Buffer) -> Loaded {
+        Loaded { buffer, fingerprint: None, disk_fingerprint: None, cloned: false }
+    }
+
+    fn record(id: &str, path: &str, selections: Vec<(usize, usize)>) -> TabRecord {
+        TabRecord {
+            buffer: BufferRecord {
+                id: id.into(),
+                path: Some(path.into()),
+                dirty: false,
+                has_bom: false,
+                line_ending: Default::default(),
+                fingerprint: None,
+                disk_fingerprint: None,
+            },
+            selections,
+            primary: 0,
+            scroll_x: 0.0,
+            scroll_y: 1e9,
+        }
+    }
+
+    #[test]
+    fn restored_tabs_load_lazily_and_keep_clamped_selections_and_scroll() {
+        let mut ws = ws();
+        let data = SessionData {
+            version: ed_io::SESSION_VERSION,
+            window: None,
+            active: 1,
+            tabs: vec![record("a", "/a", vec![(0, 0)]), record("b", "/b", vec![(2, 99)])],
+        };
+        ws.restore_session(&data);
+        assert_eq!(ws.tabs().len(), 2, "the pristine untitled tab is replaced");
+        assert_eq!(ws.active_index(), 1);
+        let (id, rec) = ws.take_pending_restore().unwrap();
+        assert_eq!(rec.id, "b");
+        assert!(ws.take_pending_restore().is_none(), "requested only once");
+        assert!(ws.active().document.pending_restore.is_some(), "the record is kept while the restore is in flight");
+        let mut add = ed_core::AddBuffer::new();
+        let text = ed_core::Text::from_str("aあ\nb", &mut add);
+        ws.finish_loading(id, loaded(Buffer::new(text, add)), true);
+        let tab = ws.active();
+        assert!(!tab.document.loading);
+        assert_eq!(tab.document.persist.id, "b");
+        assert_eq!(tab.view.selections.primary(), Selection::new(1, 6), "inside あ snaps back; end clamps to len");
+        assert_eq!(tab.view.viewport.scroll_y, 20.0, "scroll clamps to the last line");
+        assert!(tab.document.pending_restore.is_none());
+        ws.select(0);
+        assert_eq!(ws.take_pending_restore().map(|(_, r)| r.id), Some("a".into()));
+        assert_eq!(ws.close(0), Some("a".into()));
+    }
+
+    #[test]
+    fn a_late_session_skips_files_that_are_already_open() {
+        let mut ws = ws();
+        ws.open_path(PathBuf::from("/b"));
+        let data = SessionData {
+            version: ed_io::SESSION_VERSION,
+            window: None,
+            active: 1,
+            tabs: vec![record("a", "/a", vec![]), record("b", "/b", vec![])],
+        };
+        ws.restore_session(&data);
+        let titles: Vec<String> = ws.tabs().iter().map(Tab::title).collect();
+        assert_eq!(titles, ["b", "a"]);
+        assert_eq!(ws.active_index(), 1, "the active record was skipped, so the first restored tab is active");
     }
 
     #[test]
@@ -244,7 +414,7 @@ mod tests {
         ws.new_untitled();
         let (id, _) = ws.open_path(PathBuf::from("/c"));
         ws.close(ws.index_of(id).unwrap());
-        ws.finish_loading(id, Buffer::empty());
+        ws.finish_loading(id, loaded(Buffer::empty()), false);
         assert_eq!(ws.tabs().len(), 1, "the pristine tab was replaced, then closed");
         ws.new_untitled();
         ws.select(0);

@@ -31,6 +31,16 @@ impl Buffer {
         Self { saved: text.clone(), text, add, history: History::new(), version: 0, line_ending, has_bom: false }
     }
 
+    /// セッション復元: 未保存の `text` と、保存済みの内容 `saved`（元ファイル）から作る。
+    pub fn restored(text: Text, add: AddBuffer, saved: Text) -> Self {
+        Self { saved, ..Self::new(text, add) }
+    }
+
+    /// 前回呼んでから追記バッファに足された内容（ジャーナル用）。
+    pub fn take_unflushed_add(&mut self) -> Vec<std::sync::Arc<[u8]>> {
+        self.add.take_unflushed()
+    }
+
     pub fn empty() -> Self {
         Self::new(Text::new(), AddBuffer::new())
     }

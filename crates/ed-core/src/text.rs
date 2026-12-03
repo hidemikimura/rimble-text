@@ -7,7 +7,7 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::piece::{AddBuffer, ByteSource, Source, split_into_pieces};
+use crate::piece::{AddBuffer, ByteSource, PieceOrigin, PieceRef, Source, split_into_pieces};
 use crate::summary::TextSummary;
 use crate::tree::{self, Node, NodeKind};
 
@@ -41,6 +41,34 @@ impl Text {
     pub fn from_source(source: Arc<dyn ByteSource>, range: Range<usize>) -> Self {
         let source = Source::Original(source);
         Self { root: tree::build(split_into_pieces(&source, range)) }
+    }
+
+    /// 永続化用のピース列（ジャーナルのチェックポイント）。O(ピース数)。
+    pub fn piece_refs(&self) -> Vec<PieceRef> {
+        let mut refs = Vec::new();
+        tree::for_each_piece(&self.root, &mut |piece| refs.push(piece.to_ref()));
+        refs
+    }
+
+    /// ピース列から組み直す。`added` は追記ファイル全体（通し位置 0 から）。
+    /// 範囲がソースの外を指していたら `None`（ジャーナルと追記ファイルが食い違っている）。
+    pub fn from_piece_refs(refs: &[PieceRef], original: Option<Arc<dyn ByteSource>>, added: Arc<[u8]>) -> Option<Text> {
+        let added = Source::Added { segment: added, base: 0 };
+        let original = original.map(Source::Original);
+        let mut pieces = Vec::with_capacity(refs.len());
+        for r in refs {
+            let source = match r.origin {
+                PieceOrigin::Original => original.as_ref()?,
+                PieceOrigin::Added => &added,
+            };
+            let start = usize::try_from(r.start).ok()?;
+            let end = start.checked_add(usize::try_from(r.len).ok()?)?;
+            if end > source.bytes().len() {
+                return None;
+            }
+            pieces.extend(split_into_pieces(source, start..end));
+        }
+        Some(Self { root: tree::build(pieces) })
     }
 
     pub fn len(&self) -> usize {

@@ -101,6 +101,21 @@ fn typing_many_characters_keeps_tree_shallow() {
     assert!(t.depth() <= 8, "depth {}", t.depth());
 }
 
+#[test]
+fn piece_refs_round_trip_through_original_and_add_file() {
+    let original = "hello world\nline two";
+    let mut t = Text::from_source(Arc::new(original.as_bytes().to_vec()), 0..original.len());
+    let mut add = AddBuffer::new();
+    t = t.insert(5, ", dear", &mut add).delete(0..1).insert(t.len() - 2, "ずっと", &mut add);
+    let add_file: Vec<u8> = add.take_unflushed().iter().flat_map(|c| c.to_vec()).collect();
+    let refs = t.piece_refs();
+    let source: Arc<dyn ByteSource> = Arc::new(original.as_bytes().to_vec());
+    let rebuilt = Text::from_piece_refs(&refs, Some(source), Arc::from(add_file.clone())).unwrap();
+    assert_eq!(content(&rebuilt), content(&t));
+    let truncated: Arc<[u8]> = Arc::from(&add_file[..2]);
+    assert!(Text::from_piece_refs(&refs, None, truncated).is_none());
+}
+
 #[derive(Clone, Debug)]
 enum Op {
     Insert(usize, String),
@@ -168,6 +183,10 @@ proptest! {
             prop_assert_eq!(t.offset_to_utf16(i), u);
             prop_assert_eq!(t.utf16_to_offset(u), i);
         }
+        // ピース列と追記ファイルから組み直すと同じ内容になる（セッション復元）。
+        let add_file: Vec<u8> = add.take_unflushed().iter().flat_map(|c| c.to_vec()).collect();
+        let rebuilt = Text::from_piece_refs(&t.piece_refs(), None, Arc::from(add_file));
+        prop_assert_eq!(rebuilt.map(|r| content(&r)), Some(model.clone()));
         // 過去のスナップショットは編集の影響を受けない（永続性）。
         for (snapshot, expected) in snapshots {
             prop_assert_eq!(content(&snapshot), expected);

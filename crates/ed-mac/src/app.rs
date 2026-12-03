@@ -8,7 +8,7 @@ use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationTerminateReply,
-    NSBackingStoreType, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSBackingStoreType, NSWindow, NSWindowDelegate, NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_foundation::{MainThreadMarker, NSArray, NSNotification, NSPoint, NSRect, NSSize, NSString, NSURL};
 
@@ -37,10 +37,11 @@ define_class!(
 
     // SAFETY: 各メソッドのシグネチャはプロトコル定義と一致する。
     unsafe impl NSApplicationDelegate for AppDelegate {
-        #[unsafe(method(applicationDidFinishLaunching:))]
-        fn did_finish_launching(&self, _notification: &NSNotification) {
+        /// 非アクティブになったら未保存の編集をすぐに書き出す（DESIGN.md 6章）。
+        #[unsafe(method(applicationDidResignActive:))]
+        fn did_resign_active(&self, _notification: &NSNotification) {
             if let Some(view) = self.ivars().view.get() {
-                view.clean_cache();
+                view.flush_all(false);
             }
         }
 
@@ -61,10 +62,24 @@ define_class!(
             true
         }
 
+        /// 終了時は保存を確認せず、未保存の編集を書き出してから終わる（次回起動時に戻す）。
         #[unsafe(method(applicationShouldTerminate:))]
         fn should_terminate(&self, _application: &NSApplication) -> NSApplicationTerminateReply {
-            let ok = self.ivars().view.get().is_none_or(|view| view.confirm_quit());
-            if ok { NSApplicationTerminateReply::TerminateNow } else { NSApplicationTerminateReply::TerminateCancel }
+            if let Some(view) = self.ivars().view.get() {
+                view.commit_composition();
+                view.flush_all(true);
+            }
+            NSApplicationTerminateReply::TerminateNow
+        }
+    }
+
+    // SAFETY: 各メソッドのシグネチャはプロトコル定義と一致する。
+    unsafe impl NSWindowDelegate for AppDelegate {
+        #[unsafe(method(windowWillClose:))]
+        fn window_will_close(&self, _notification: &NSNotification) {
+            if let Some(view) = self.ivars().view.get() {
+                view.flush_all(false);
+            }
         }
     }
 );
@@ -97,18 +112,24 @@ pub fn run(startup: StartupClock) {
 
     let (window, view) = create_window(mtm, startup);
     mark(c"window created");
+    EditorView::register_io_target(&view);
+    // 前回のタブとウィンドウの位置を戻す（読み込みは I/O スレッド。表示前に少しだけ待つ）。
+    view.load_session(&window);
+    mark(c"session loaded");
     window.makeKeyAndOrderFront(None);
     mark(c"window ordered front");
     // ランループ開始（finishLaunching 等で 20ms 以上かかる）を待たずに最初のフレームを描く。
     view.render_first_frame();
-    EditorView::register_io_target(&view);
     let paths = command_line_paths();
     if !paths.is_empty() {
         view.open_paths(paths);
     }
-    let delegate = AppDelegate::new(mtm, window, view);
+    let delegate = AppDelegate::new(mtm, window.clone(), view);
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     app.activate();
+    #[cfg(debug_assertions)]
+    crate::frame_dump::schedule_debug_quit();
     drop(_launch);
     app.run();
 }

@@ -33,6 +33,12 @@ pub struct EditorIvars {
     pub(crate) drag: Cell<Option<Drag>>,
     /// ウィンドウに最後に設定したタイトルと未保存の印（変わった時だけ設定し直す）。
     window_title: RefCell<(String, bool)>,
+    /// session.json の書き出しを予約済み。
+    pub(crate) session_write_pending: Cell<bool>,
+    /// 未保存の編集の flush を予約済み。
+    pub(crate) flush_pending: Cell<bool>,
+    /// 起動時の待ち時間に間に合わなかったセッション（届いたら足す）。
+    pub(crate) late_session: RefCell<Option<crossbeam_channel::Receiver<crate::io_worker::SessionLoad>>>,
 }
 
 define_class!(
@@ -321,6 +327,9 @@ impl EditorView {
             io: OnceCell::new(),
             drag: Cell::new(None),
             window_title: RefCell::new((String::new(), false)),
+            session_write_pending: Cell::new(false),
+            flush_pending: Cell::new(false),
+            late_session: RefCell::new(None),
         };
         let this = Self::alloc(mtm).set_ivars(ivars);
         // SAFETY: NSView の指定イニシャライザ。
@@ -378,8 +387,10 @@ impl EditorView {
         if let Some(context) = self.inputContext() {
             context.invalidateCharacterCoordinates();
         }
+        self.restore_active_if_pending();
         self.sync_window_title();
         self.request_redraw();
+        self.schedule_persistence();
     }
 
     /// ウィンドウのタイトル（Mission Control やウィンドウメニューに出る）と未保存の印を合わせる。

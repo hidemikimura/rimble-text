@@ -50,6 +50,8 @@ impl EditorState {
         if std::env::var_os(crate::frame_dump::DEMO_MARKED_ENV).is_some() {
             crate::frame_dump::fill_demo(workspace.active_mut());
         }
+        #[cfg(debug_assertions)]
+        crate::frame_dump::type_debug_text(workspace.active_mut());
         Self {
             workspace,
             shaper,

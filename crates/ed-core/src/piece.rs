@@ -68,6 +68,21 @@ impl fmt::Debug for Source {
     }
 }
 
+/// ピースが参照するソースの種類（ジャーナルに書く形）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PieceOrigin {
+    Original,
+    Added,
+}
+
+/// 永続化用のピース。`start` は元ファイル内、または追記バッファ全体での通し位置。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PieceRef {
+    pub origin: PieceOrigin,
+    pub start: u64,
+    pub len: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct Piece {
     source: Source,
@@ -102,6 +117,14 @@ impl Piece {
         Piece::new(self.source.clone(), start..start + range.len())
     }
 
+    pub fn to_ref(&self) -> PieceRef {
+        let (origin, base) = match &self.source {
+            Source::Original(_) => (PieceOrigin::Original, 0),
+            Source::Added { base, .. } => (PieceOrigin::Added, *base),
+        };
+        PieceRef { origin, start: base + self.range.start as u64, len: self.range.len() as u64 }
+    }
+
     /// `self` と `next` が同じソースの連続区間なら、1つにまとめたピースを返す。
     pub fn merged_with(&self, next: &Piece) -> Option<Piece> {
         let contiguous = self.range.end == next.range.start && self.source.continues_with(&next.source);
@@ -120,11 +143,15 @@ pub struct AddBuffer {
     current_base: u64,
     /// これまでに追記した総バイト数（次の追記の通し位置）。
     total: u64,
+    /// まだディスクへ書いていない追記分（順に連結すると、前回の `take_unflushed` 以降の追記内容）。
+    unflushed: Vec<Arc<[u8]>>,
+    /// `unflushed` の末尾に続く、小さな追記の溜まり。
+    pending: Vec<u8>,
 }
 
 impl Default for AddBuffer {
     fn default() -> Self {
-        Self { current: Arc::from(Vec::new()), current_base: 0, total: 0 }
+        Self::restored(0)
     }
 }
 
@@ -133,8 +160,26 @@ impl AddBuffer {
         Self::default()
     }
 
+    /// ディスク上に `total` バイトの追記ファイルがある状態から続ける（セッション復元）。
+    pub fn restored(total: u64) -> Self {
+        Self { current: Arc::from(Vec::new()), current_base: total, total, unflushed: Vec::new(), pending: Vec::new() }
+    }
+
     pub fn total_len(&self) -> u64 {
         self.total
+    }
+
+    /// 前回呼んでから追記された内容を取り出す（追記ファイルへ書く分）。
+    pub fn take_unflushed(&mut self) -> Vec<Arc<[u8]>> {
+        self.seal_pending();
+        std::mem::take(&mut self.unflushed)
+    }
+
+    fn seal_pending(&mut self) {
+        if !self.pending.is_empty() {
+            let bytes: Arc<[u8]> = Arc::from(std::mem::take(&mut self.pending));
+            self.unflushed.push(bytes);
+        }
     }
 
     /// テキストを追記し、それを指すピース列（各 `MAX_PIECE_LEN` 以下、文字境界で分割）を返す。
@@ -155,6 +200,7 @@ impl AddBuffer {
         grown.extend_from_slice(text.as_bytes());
         self.current = Arc::from(grown);
         self.total += text.len() as u64;
+        self.pending.extend_from_slice(text.as_bytes());
         let source = Source::Added { segment: Arc::clone(&self.current), base: self.current_base };
         vec![Piece::new(source, start..start + text.len())]
     }
@@ -164,6 +210,8 @@ impl AddBuffer {
         let base = self.total;
         let segment: Arc<[u8]> = Arc::from(text.as_bytes());
         self.total += text.len() as u64;
+        self.seal_pending();
+        self.unflushed.push(Arc::clone(&segment));
         self.current = Arc::from(Vec::new());
         self.current_base = self.total;
         let source = Source::Added { segment, base };
@@ -216,6 +264,25 @@ mod tests {
         let second = add.append("y").remove(0);
         assert!(first.merged_with(&second).is_none());
         assert_eq!(add.total_len(), SEGMENT_LIMIT as u64 + 1);
+    }
+
+    #[test]
+    fn unflushed_bytes_concatenate_to_appended_text_and_refs_use_global_offsets() {
+        let mut add = AddBuffer::new();
+        add.append("ab");
+        let big = "x".repeat(SEGMENT_LIMIT + 1);
+        let dedicated = add.append(&big);
+        let tail = add.append("c").remove(0);
+        let flushed: Vec<u8> = add.take_unflushed().iter().flat_map(|c| c.to_vec()).collect();
+        assert_eq!(flushed, format!("ab{big}c").into_bytes());
+        assert!(add.take_unflushed().is_empty());
+        assert_eq!(
+            dedicated[0].to_ref(),
+            PieceRef { origin: PieceOrigin::Added, start: 2, len: dedicated[0].len() as u64 }
+        );
+        assert_eq!(tail.to_ref().start, 2 + big.len() as u64);
+        let mut resumed = AddBuffer::restored(10);
+        assert_eq!(resumed.append("z")[0].to_ref().start, 10);
     }
 
     #[test]

@@ -20,10 +20,12 @@ mod menu;
 mod metrics;
 mod motion;
 mod pasteboard;
+mod persistence;
 mod renderer;
 #[cfg(debug_assertions)]
 mod sample_text;
 mod scene;
+mod session;
 mod scene_chrome;
 mod signpost;
 mod startup;
