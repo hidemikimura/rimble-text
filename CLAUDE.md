@@ -73,8 +73,8 @@ os_signpost は Instruments の Points of Interest（サブシステム `io.rimb
 ed-mac の主なファイル:
 
 - 起動とメニュー: `app.rs`（デリゲート・ウィンドウ）、`menu.rs`
-- ビュー: `editor_view.rs`（NSView＋NSTextInputClient）、`editor_mouse.rs`、`editor_actions.rs`（ファイル・タブ・クリップボード・I/O 応答）、`save_actions.rs`（保存・損失ありの確認・表現できない文字）、`encoding_actions.rs`（開き直す・文字コードを指定して保存・改行コードの変換・ステータスバーのメニュー・validateMenuItem）
-- 状態とロジック（AppKit 非依存でテストあり）: `editor_state.rs`、`workspace.rs`（タブ＝文書＋ビュー、復元待ちのタブ、読み込みの進捗と先頭表示）、`long_line.rs`（長大行の塊の分け方と横位置の見積もり。短い行は行全体を1つの塊として返す）、`session.rs`（session.json の組み立てと flush する差分の収集）、`editing.rs`、`motion.rs`、`commands.rs`（セレクタ名→コマンド）、`ime.rs`（未確定文字列を含む UTF-16 座標。表示行は塊単位）、`tab_bar.rs`、`status_bar.rs`（項目・当たり判定・文字コードの選択肢の番号・左端のカーソル位置／選択文字数）、`viewport.rs`
+- ビュー: `editor_view.rs`（NSView＋NSTextInputClient）、`editor_mouse.rs`、`editor_actions.rs`（ファイル・タブ・クリップボード・I/O 応答）、`save_actions.rs`（保存・損失ありの確認・表現できない文字）、`encoding_actions.rs`（開き直す・文字コードを指定して保存・改行コードの変換・ステータスバーのクリック（メニュー・パスのコピー）・validateMenuItem）
+- 状態とロジック（AppKit 非依存でテストあり）: `editor_state.rs`、`workspace.rs`（タブ＝文書＋ビュー、復元待ちのタブ、読み込みの進捗と先頭表示）、`long_line.rs`（長大行の塊の分け方と横位置の見積もり。短い行は行全体を1つの塊として返す）、`session.rs`（session.json の組み立てと flush する差分の収集）、`editing.rs`、`motion.rs`、`commands.rs`（セレクタ名→コマンド）、`ime.rs`（未確定文字列を含む UTF-16 座標。表示行は塊単位）、`tab_bar.rs`、`status_bar.rs`（項目・当たり判定・文字コードの選択肢の番号・左端のカーソル位置／選択文字数・パスのコピーボタンの文言）、`viewport.rs`
 - 描画: `scene.rs`／`scene_chrome.rs`（1フレーム分の矩形列）、`text_layout.rs`（CoreText）、`metrics.rs`（書記素境界）、`glyph_atlas.rs`、`renderer.rs`/`gpu.rs`/`shaders/text.metal`
 - I/O: `io_worker.rs`（I/O 専用スレッド。起動時にセッションを読むため `run()` の最初で起こし、結果はメインキューへ戻す）、`persistence.rs`（セッション書き出しの予約・flush・起動時の復元・通知・クローン容量の上限）、`dialogs.rs`、`pasteboard.rs`
 

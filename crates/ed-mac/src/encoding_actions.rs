@@ -10,9 +10,11 @@ use objc2_foundation::NSPoint;
 
 use crate::dialogs;
 use crate::editing;
+use crate::editor_actions::with_view;
 use crate::editor_view::EditorView;
 use crate::io_worker::{ConvertedText, IoRequest};
 use crate::menu;
+use crate::pasteboard;
 use crate::status_bar::{self, LINE_ENDINGS, StatusItem};
 use crate::workspace::TabId;
 
@@ -104,20 +106,43 @@ impl EditorView {
         let size = self.bounds().size;
         let (item, slot_x) = {
             let state = self.ivars().state.borrow();
-            let slots = status_bar::layout(state.workspace.active().document.lossy, size.width);
+            let document = &state.workspace.active().document;
+            let slots = status_bar::layout(document.lossy, document.path.is_some(), size.width);
             let Some(item) = status_bar::hit_test(&slots, size.height, point.x, point.y) else {
                 return point.y >= status_bar::top(size.height);
             };
             (item, slots.iter().find(|s| s.item == item).map_or(point.x, |s| s.x))
         };
+        if item == StatusItem::CopyPath {
+            self.copy_active_path();
+            return true;
+        }
         self.cancel_composition();
         let menu = match item {
             StatusItem::Lossy | StatusItem::Encoding => menu::encoding_actions_menu(self.mtm()),
             StatusItem::LineEnding => menu::line_ending_menu(self.mtm()),
+            StatusItem::CopyPath => return true,
         };
         let location = NSPoint::new(slot_x, status_bar::top(size.height));
         menu.popUpMenuPositioningItem_atLocation_inView(None, location, Some(self));
         true
+    }
+
+    /// アクティブなタブのファイルの絶対パスをクリップボードへコピーし、ボタンをしばらく「コピーしました」にする。
+    fn copy_active_path(&self) {
+        let path = {
+            let mut state = self.ivars().state.borrow_mut();
+            let tab = state.workspace.active_mut();
+            let Some(path) = tab.document.path.clone() else { return };
+            tab.view.path_copied_at = Some(Instant::now());
+            path
+        };
+        pasteboard::write_string(&path.to_string_lossy());
+        self.request_redraw();
+        // 文言を元に戻すための再描画（描画は変更があった時だけなので、時間切れを自分で知らせる）。
+        let when =
+            dispatch2::DispatchTime::try_from(status_bar::COPIED_FEEDBACK).unwrap_or(dispatch2::DispatchTime::NOW);
+        let _ = dispatch2::DispatchQueue::main().after(when, || with_view(|view| view.request_redraw()));
     }
 
     /// 文字コード・改行コードのメニュー項目に、今のタブの状態のチェックを付け、使えない時は無効にする。

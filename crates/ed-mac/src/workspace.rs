@@ -98,6 +98,8 @@ pub struct View {
     pub selections: Selections,
     pub viewport: Viewport,
     pub marked: Option<MarkedText>,
+    /// ステータスバーの「パスをコピー」を押した時刻（しばらく「コピーしました」と出す）。
+    pub path_copied_at: Option<std::time::Instant>,
 }
 
 pub struct Tab {
@@ -368,7 +370,7 @@ impl Workspace {
                 pending_restore: None,
                 restore_requested: false,
             },
-            view: View { selections: Selections::caret(0), viewport, marked: None },
+            view: View { selections: Selections::caret(0), viewport, marked: None, path_copied_at: None },
         }
     }
 }

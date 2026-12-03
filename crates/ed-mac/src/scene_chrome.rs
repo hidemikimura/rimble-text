@@ -87,7 +87,7 @@ pub fn status_bar(p: &mut Painter<'_>, tab: &Tab) -> Result<(), AtlasError> {
     p.rect(0.0, top, p.geometry.width, 1.0, SEPARATOR_COLOR);
     let document = &tab.document;
     let text_top = top + (STATUS_BAR_HEIGHT - p.shaper.line_height) / 2.0;
-    let slots = status_bar::layout(document.lossy, p.geometry.width);
+    let slots = status_bar::layout(document.lossy, document.path.is_some(), p.geometry.width);
     // 左端: カーソル位置または選択している文字数。右の項目に重ならない幅で切る。
     let label = status_bar::left_label(document, &tab.view.selections);
     let layout = p.shaper.layout(&label);
@@ -99,6 +99,10 @@ pub fn status_bar(p: &mut Painter<'_>, tab: &Tab) -> Result<(), AtlasError> {
             StatusItem::Encoding => (status_bar::encoding_label(document), INACTIVE_TITLE_COLOR),
             StatusItem::LineEnding => {
                 (status_bar::line_ending_label(document.buffer.line_ending).to_owned(), INACTIVE_TITLE_COLOR)
+            }
+            StatusItem::CopyPath => {
+                let label = status_bar::copy_path_label(tab.view.path_copied_at, std::time::Instant::now());
+                (label.to_owned(), INACTIVE_TITLE_COLOR)
             }
         };
         let layout = p.shaper.layout(&label);

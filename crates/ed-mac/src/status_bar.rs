@@ -1,6 +1,9 @@
 //! 下端のステータスバーの項目と配置・当たり判定（座標はビュー座標、y 下向き）。
 //!
-//! 左端にカーソル位置か選択している文字数（クリックできない）。項目は右から 改行コード・文字コード・（損失ありの時だけ）警告。幅は固定にして、文字列の計測なしで当たり判定できるようにする。
+//! 左端にカーソル位置か選択している文字数（クリックできない）。項目は右から 改行コード・文字コード・
+//! （ファイルのタブだけ）パスをコピー・（損失ありの時だけ）警告。幅は固定にして、文字列の計測なしで当たり判定できるようにする。
+
+use std::time::{Duration, Instant};
 
 use ed_core::{LineEnding, Selections, Text};
 use ed_io::{Encoding, encoding_choices};
@@ -13,6 +16,12 @@ const RIGHT_PADDING: f64 = 8.0;
 const LINE_ENDING_WIDTH: f64 = 64.0;
 const ENCODING_WIDTH: f64 = 168.0;
 const LOSSY_WIDTH: f64 = 84.0;
+const COPY_PATH_WIDTH: f64 = 120.0;
+/// パスをコピーするボタンの文言と、押した直後の文言。
+pub const COPY_PATH_LABEL: &str = "パスをコピー";
+pub const COPIED_LABEL: &str = "コピーしました";
+/// 押した直後の文言を出しておく時間。
+pub const COPIED_FEEDBACK: Duration = Duration::from_millis(1500);
 /// 損失ありの警告の文言。
 pub const LOSSY_LABEL: &str = "損失あり";
 
@@ -22,6 +31,8 @@ pub enum StatusItem {
     Lossy,
     Encoding,
     LineEnding,
+    /// タブのファイルの絶対パスをクリップボードへコピーする。
+    CopyPath,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,9 +47,12 @@ pub fn top(view_height: f64) -> f64 {
     (view_height - STATUS_BAR_HEIGHT).max(0.0)
 }
 
-/// 右詰めの項目の位置。
-pub fn layout(lossy: bool, bar_width: f64) -> Vec<StatusSlot> {
+/// 右詰めの項目の位置。パスのコピーはパスがある（無題でない）時だけ。
+pub fn layout(lossy: bool, has_path: bool, bar_width: f64) -> Vec<StatusSlot> {
     let mut items = vec![(StatusItem::LineEnding, LINE_ENDING_WIDTH), (StatusItem::Encoding, ENCODING_WIDTH)];
+    if has_path {
+        items.push((StatusItem::CopyPath, COPY_PATH_WIDTH));
+    }
     if lossy {
         items.push((StatusItem::Lossy, LOSSY_WIDTH));
     }
@@ -57,6 +71,14 @@ pub fn hit_test(slots: &[StatusSlot], view_height: f64, x: f64, y: f64) -> Optio
         return None;
     }
     slots.iter().find(|s| (s.x..s.x + s.width).contains(&x)).map(|s| s.item)
+}
+
+/// パスのコピーボタンの文言。`copied_at`（押した時刻）から `COPIED_FEEDBACK` の間は「コピーしました」。
+pub fn copy_path_label(copied_at: Option<Instant>, now: Instant) -> &'static str {
+    match copied_at {
+        Some(at) if now.saturating_duration_since(at) < COPIED_FEEDBACK => COPIED_LABEL,
+        _ => COPY_PATH_LABEL,
+    }
 }
 
 /// 文字コードのメニューでの番号（`encoding_choices` の添字）。UTF-16 は BOM の有無を区別しない。
@@ -143,18 +165,30 @@ mod tests {
     use super::*;
     use ed_core::Selection;
     use ed_io::{UTF_8, encoding_for_name};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn items_are_right_aligned_and_hit_only_inside_the_bar() {
-        let slots = layout(true, 1000.0);
+        let slots = layout(true, true, 1000.0);
         let items: Vec<StatusItem> = slots.iter().map(|s| s.item).collect();
-        assert_eq!(items, [StatusItem::LineEnding, StatusItem::Encoding, StatusItem::Lossy]);
+        assert_eq!(items, [StatusItem::LineEnding, StatusItem::Encoding, StatusItem::CopyPath, StatusItem::Lossy]);
+        assert_eq!(slots[2].x + slots[2].width, slots[1].x, "the copy button sits just left of the encoding");
         assert_eq!(slots[0].x + slots[0].width, 1000.0 - RIGHT_PADDING);
         let y = 600.0 - STATUS_BAR_HEIGHT / 2.0;
         assert_eq!(hit_test(&slots, 600.0, slots[1].x + 1.0, y), Some(StatusItem::Encoding));
         assert_eq!(hit_test(&slots, 600.0, slots[1].x + 1.0, 300.0), None);
         assert_eq!(hit_test(&slots, 600.0, 10.0, y), None);
-        assert_eq!(layout(false, 1000.0).len(), 2);
+        assert_eq!(layout(false, true, 1000.0).len(), 3);
+        let untitled: Vec<StatusItem> = layout(false, false, 1000.0).iter().map(|s| s.item).collect();
+        assert_eq!(untitled, [StatusItem::LineEnding, StatusItem::Encoding], "no path, no copy button");
+    }
+
+    #[test]
+    fn the_copy_button_says_copied_for_a_moment_after_a_click() {
+        let clicked = Instant::now();
+        assert_eq!(copy_path_label(None, clicked), COPY_PATH_LABEL);
+        assert_eq!(copy_path_label(Some(clicked), clicked + Duration::from_millis(100)), COPIED_LABEL);
+        assert_eq!(copy_path_label(Some(clicked), clicked + COPIED_FEEDBACK), COPY_PATH_LABEL);
     }
 
     #[test]

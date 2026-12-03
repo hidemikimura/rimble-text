@@ -41,3 +41,4 @@ target/release/rimble-text /tmp/rimble-m3/*.txt
 | 12 | 11 の直後に Cmd+Z | 改行コードの変換が1回で戻る |
 | 13 | 編集した状態で `pkill -9 rimble-text`、再起動 | Shift_JIS などのタブは同じ文字コードのまま、未保存の編集が戻る |
 | 14 | カーソルを動かす。1行の中を選択する。複数行を選択する | ステータスバー左端が `Line n, Column n` → `n characters selected` → `n lines, n characters selected` と変わる（列と文字数は文字単位、CRLF は1文字） |
+| 15 | ステータスバーの文字コードの左にある「パスをコピー」をクリックし、任意の場所に Cmd+V | 文言が約1.5秒「コピーしました」になって戻る。タブのファイルの絶対パスが貼り付けられる。無題のタブではボタンが出ない |
