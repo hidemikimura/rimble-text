@@ -30,16 +30,6 @@ pub fn byte_to_utf16(s: &str, byte: usize) -> usize {
     s.char_indices().take_while(|(i, _)| *i < byte).map(|(_, ch)| ch.len_utf16()).sum()
 }
 
-/// 直前の文字境界（`byte` が 0 なら 0）。
-pub fn prev_char_boundary(s: &str, byte: usize) -> usize {
-    s[..byte].char_indices().next_back().map_or(0, |(i, _)| i)
-}
-
-/// 直後の文字境界（末尾なら末尾）。
-pub fn next_char_boundary(s: &str, byte: usize) -> usize {
-    s[byte..].chars().next().map_or(s.len(), |ch| byte + ch.len_utf8())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,13 +69,5 @@ mod tests {
         for (byte, _) in MIXED.char_indices() {
             assert_eq!(utf16_to_byte(MIXED, byte_to_utf16(MIXED, byte)), byte);
         }
-    }
-
-    #[test]
-    fn finds_neighbouring_char_boundaries() {
-        assert_eq!(prev_char_boundary(MIXED, 0), 0);
-        assert_eq!(prev_char_boundary(MIXED, 4), 1);
-        assert_eq!(next_char_boundary(MIXED, 4), 8);
-        assert_eq!(next_char_boundary(MIXED, MIXED.len()), MIXED.len());
     }
 }

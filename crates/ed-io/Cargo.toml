@@ -10,3 +10,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+ed-core.workspace = true
+memmap2.workspace = true
+libc.workspace = true

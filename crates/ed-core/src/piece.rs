@@ -1,0 +1,231 @@
+//! ピース（ソースの一区間）と、追記専用バッファ。
+//!
+//! ソースは2種類: 元ファイル（ed-io が mmap したもの。`ByteSource` 越しに参照）と、
+//! ユーザーが入力したテキストを積む追記専用バッファ（`AddBuffer`）。
+//!
+//! 追記専用バッファは「セグメント」の列で、各セグメントは不変の `Arc<[u8]>`。
+//! 入力のたびに最新セグメントを「旧内容＋追記分」で作り直す（上限 `SEGMENT_LIMIT` なので
+//! コピーは数 µs）。同じ `base` を持つセグメントは常に前方一致するので、古いスナップショットが
+//! 持つ短いセグメントも有効なまま。`base` は追記バッファ全体での通し位置（M2 のジャーナル用）。
+
+use std::fmt;
+use std::ops::Range;
+use std::sync::Arc;
+
+use crate::summary::TextSummary;
+
+/// 1つのピースの最大長。分割時の集計値の再計算をこの長さに抑える。
+pub const MAX_PIECE_LEN: usize = 64 * 1024;
+/// 追記バッファの1セグメントの上限。これを超えたら新しいセグメントを始める。
+const SEGMENT_LIMIT: usize = 16 * 1024;
+
+/// 元ファイルの内容。ed-io が mmap などで実装する。
+pub trait ByteSource: Send + Sync + 'static {
+    fn bytes(&self) -> &[u8];
+}
+
+impl ByteSource for Vec<u8> {
+    fn bytes(&self) -> &[u8] {
+        self
+    }
+}
+
+#[derive(Clone)]
+pub enum Source {
+    Original(Arc<dyn ByteSource>),
+    Added { segment: Arc<[u8]>, base: u64 },
+}
+
+impl Source {
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            Source::Original(source) => source.bytes(),
+            Source::Added { segment, .. } => segment,
+        }
+    }
+
+    /// `self` の後ろに `other` の内容が続いているとみなせるか（同じソースの連続区間か）。
+    fn continues_with(&self, other: &Source) -> bool {
+        match (self, other) {
+            (Source::Original(a), Source::Original(b)) => Arc::ptr_eq(a, b),
+            (Source::Added { base: a, .. }, Source::Added { base: b, .. }) => a == b,
+            _ => false,
+        }
+    }
+
+    /// 2つのうち長い方（追記セグメントは長い方が短い方を前方に含む）。
+    fn longer(self, other: Source) -> Source {
+        if other.bytes().len() > self.bytes().len() { other } else { self }
+    }
+}
+
+impl fmt::Debug for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Source::Original(s) => write!(f, "Original({} bytes)", s.bytes().len()),
+            Source::Added { segment, base } => write!(f, "Added(base={base}, {} bytes)", segment.len()),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Piece {
+    source: Source,
+    range: Range<usize>,
+    summary: TextSummary,
+}
+
+impl Piece {
+    pub fn new(source: Source, range: Range<usize>) -> Self {
+        let summary = TextSummary::of(&source.bytes()[range.clone()]);
+        Self { source, range, summary }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.source.bytes()[self.range.clone()]
+    }
+
+    pub fn len(&self) -> usize {
+        self.range.len()
+    }
+
+    pub fn summary(&self) -> TextSummary {
+        self.summary
+    }
+
+    /// ピース内の区間 `range`（ピース先頭からの相対位置）を切り出す。
+    pub fn slice(&self, range: Range<usize>) -> Piece {
+        if range == (0..self.len()) {
+            return self.clone();
+        }
+        let start = self.range.start + range.start;
+        Piece::new(self.source.clone(), start..start + range.len())
+    }
+
+    /// `self` と `next` が同じソースの連続区間なら、1つにまとめたピースを返す。
+    pub fn merged_with(&self, next: &Piece) -> Option<Piece> {
+        let contiguous = self.range.end == next.range.start && self.source.continues_with(&next.source);
+        if !contiguous || self.len() + next.len() > MAX_PIECE_LEN {
+            return None;
+        }
+        let source = self.source.clone().longer(next.source.clone());
+        Some(Piece { source, range: self.range.start..next.range.end, summary: self.summary.combine(next.summary) })
+    }
+}
+
+/// 追記専用バッファ。1つの文書（Buffer）に1つ。
+#[derive(Debug)]
+pub struct AddBuffer {
+    current: Arc<[u8]>,
+    current_base: u64,
+    /// これまでに追記した総バイト数（次の追記の通し位置）。
+    total: u64,
+}
+
+impl Default for AddBuffer {
+    fn default() -> Self {
+        Self { current: Arc::from(Vec::new()), current_base: 0, total: 0 }
+    }
+}
+
+impl AddBuffer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn total_len(&self) -> u64 {
+        self.total
+    }
+
+    /// テキストを追記し、それを指すピース列（各 `MAX_PIECE_LEN` 以下、文字境界で分割）を返す。
+    pub fn append(&mut self, text: &str) -> Vec<Piece> {
+        if text.is_empty() {
+            return Vec::new();
+        }
+        if text.len() > SEGMENT_LIMIT {
+            return self.append_dedicated(text);
+        }
+        if self.current.len() + text.len() > SEGMENT_LIMIT {
+            self.current = Arc::from(Vec::new());
+            self.current_base = self.total;
+        }
+        let start = self.current.len();
+        let mut grown = Vec::with_capacity(start + text.len());
+        grown.extend_from_slice(&self.current);
+        grown.extend_from_slice(text.as_bytes());
+        self.current = Arc::from(grown);
+        self.total += text.len() as u64;
+        let source = Source::Added { segment: Arc::clone(&self.current), base: self.current_base };
+        vec![Piece::new(source, start..start + text.len())]
+    }
+
+    /// 大きなテキスト（貼り付け・整形結果など）は専用セグメントに置く。
+    fn append_dedicated(&mut self, text: &str) -> Vec<Piece> {
+        let base = self.total;
+        let segment: Arc<[u8]> = Arc::from(text.as_bytes());
+        self.total += text.len() as u64;
+        self.current = Arc::from(Vec::new());
+        self.current_base = self.total;
+        let source = Source::Added { segment, base };
+        split_into_pieces(&source, 0..text.len())
+    }
+}
+
+/// ソースの区間を、文字境界で `MAX_PIECE_LEN` 以下のピース列に分割する。
+pub fn split_into_pieces(source: &Source, range: Range<usize>) -> Vec<Piece> {
+    let bytes = source.bytes();
+    let mut pieces = Vec::with_capacity(range.len() / MAX_PIECE_LEN + 1);
+    let mut start = range.start;
+    while start < range.end {
+        let mut end = (start + MAX_PIECE_LEN).min(range.end);
+        while end < range.end && end > start && is_continuation(bytes[end]) {
+            end -= 1;
+        }
+        if end == start {
+            end = (start + MAX_PIECE_LEN).min(range.end); // 不正な UTF-8 でも前進は保証する
+        }
+        pieces.push(Piece::new(source.clone(), start..end));
+        start = end;
+    }
+    pieces
+}
+
+fn is_continuation(byte: u8) -> bool {
+    (byte as i8) < -0x40
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn consecutive_appends_coalesce_into_one_piece() {
+        let mut add = AddBuffer::new();
+        let a = add.append("ab").remove(0);
+        let b = add.append("c").remove(0);
+        let merged = a.merged_with(&b).expect("contiguous appends merge");
+        assert_eq!(merged.bytes(), b"abc");
+        // 古いピースは短いセグメントを指したまま有効。
+        assert_eq!(a.bytes(), b"ab");
+    }
+
+    #[test]
+    fn appends_start_new_segment_after_limit() {
+        let mut add = AddBuffer::new();
+        let first = add.append(&"x".repeat(SEGMENT_LIMIT)).remove(0);
+        let second = add.append("y").remove(0);
+        assert!(first.merged_with(&second).is_none());
+        assert_eq!(add.total_len(), SEGMENT_LIMIT as u64 + 1);
+    }
+
+    #[test]
+    fn large_text_is_split_on_char_boundaries() {
+        let text = "あ".repeat(MAX_PIECE_LEN); // 3バイト文字
+        let mut add = AddBuffer::new();
+        let pieces = add.append(&text);
+        assert!(pieces.len() > 1);
+        let joined: Vec<u8> = pieces.iter().flat_map(|p| p.bytes().to_vec()).collect();
+        assert_eq!(joined, text.as_bytes());
+        assert!(pieces.iter().all(|p| p.len() <= MAX_PIECE_LEN && std::str::from_utf8(p.bytes()).is_ok()));
+    }
+}

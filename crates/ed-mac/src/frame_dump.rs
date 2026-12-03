@@ -1,6 +1,6 @@
 //! デバッグビルド専用: 描画結果を BMP に書き出す（画面を見ずに描画を検証するため）。
 //!
-//! `RIMBLE_DUMP_FRAME=/path/to/frame.bmp` で最初のフレームを書き出す。
+//! `RIMBLE_DUMP_FRAME=/path/to/frame.bmp` で描いたフレームを毎回そのファイルに上書きする。
 //! `RIMBLE_DEMO_MARKED=1` で未確定文字列（IME 変換中）を模擬した状態から始める。
 
 use std::fs;
@@ -57,6 +57,24 @@ fn encode_bmp(width: u32, height: u32, bgra: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&[0; 16]);
     out.extend_from_slice(bgra);
     out
+}
+
+/// 描画確認用の状態: サンプル文書、選択範囲、2つ目のカーソル、変換中の未確定文字列。
+pub fn fill_demo(tab: &mut crate::workspace::Tab) {
+    use ed_core::{AddBuffer, Buffer, Selection, Selections, Text};
+
+    let content = crate::sample_text::sample_lines().join("\n");
+    let mut add = AddBuffer::new();
+    let text = Text::from_str(&content, &mut add);
+    let caret = text.line_start(1) + 6;
+    let selected = text.line_start(3)..text.line_start(3) + 11;
+    let second = text.line_start(4) + 4;
+    tab.document.buffer = Buffer::new(text, add);
+    tab.view.selections = Selections::from_vec(
+        vec![Selection::caret(caret), Selection::new(selected.start, selected.end), Selection::caret(second)],
+        0,
+    );
+    tab.view.marked = Some(crate::ime::MarkedText::new("にほんごにゅうりょく".into(), 0..4));
 }
 
 #[cfg(test)]

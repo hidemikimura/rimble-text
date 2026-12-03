@@ -1,4 +1,4 @@
-//! 縦スクロールと可視行の計算（ポイント単位、y は下向き）。
+//! スクロールと可視行の計算（テキスト領域内のポイント座標、y は下向き）。
 
 use std::ops::Range;
 
@@ -9,13 +9,19 @@ pub const TOP_PADDING: f64 = 4.0;
 pub struct Viewport {
     /// 文書先頭からのスクロール量（ポイント）。
     pub scroll_y: f64,
+    /// 横スクロール量（ポイント）。
+    pub scroll_x: f64,
     pub line_height: f64,
     pub view_height: f64,
+    pub view_width: f64,
 }
+
+/// 横スクロールでキャレットの左右に残す余白（ポイント）。
+const HORIZONTAL_MARGIN: f64 = 24.0;
 
 impl Viewport {
     pub fn new(line_height: f64) -> Self {
-        Self { scroll_y: 0.0, line_height, view_height: 0.0 }
+        Self { scroll_y: 0.0, scroll_x: 0.0, line_height, view_height: 0.0, view_width: 0.0 }
     }
 
     /// スクロール可能な最大値。最終行が画面上端に来るところまで許す。
@@ -29,8 +35,31 @@ impl Viewport {
         Self { scroll_y, ..self }
     }
 
-    pub fn with_view_height(self, view_height: f64) -> Self {
-        Self { view_height, ..self }
+    pub fn with_view_size(self, width: f64, height: f64) -> Self {
+        Self { view_width: width, view_height: height, ..self }
+    }
+
+    /// 横スクロール。`content_width` は可視行の最大幅。
+    pub fn scrolled_x_by(self, delta_x: f64, content_width: f64) -> Self {
+        let max = (content_width + HORIZONTAL_MARGIN - self.view_width).max(0.0);
+        Self { scroll_x: (self.scroll_x + delta_x).clamp(0.0, max), ..self }
+    }
+
+    /// テキスト内の x（ポイント）が見えるように横スクロールした Viewport を返す。
+    pub fn scrolled_to_show_x(self, x: f64) -> Self {
+        let scroll_x = if x < self.scroll_x + HORIZONTAL_MARGIN {
+            (x - HORIZONTAL_MARGIN).max(0.0)
+        } else if x > self.scroll_x + self.view_width - HORIZONTAL_MARGIN {
+            x - self.view_width + HORIZONTAL_MARGIN
+        } else {
+            self.scroll_x
+        };
+        Self { scroll_x, ..self }
+    }
+
+    /// 1画面分の行数（ページ移動用、最低1行）。
+    pub fn page_lines(&self) -> usize {
+        ((self.view_height / self.line_height).floor() as usize).saturating_sub(1).max(1)
     }
 
     /// 少しでも見えている行の範囲。
@@ -72,7 +101,7 @@ mod tests {
     use super::*;
 
     fn viewport() -> Viewport {
-        Viewport::new(20.0).with_view_height(100.0)
+        Viewport::new(20.0).with_view_size(200.0, 100.0)
     }
 
     #[test]
@@ -103,6 +132,18 @@ mod tests {
         assert_eq!(v.line_at_y(-500.0, 100), 0);
         assert_eq!(v.line_at_y(1e6, 100), 99);
         assert_eq!(v.line_top(2), TOP_PADDING);
+    }
+
+    #[test]
+    fn horizontal_scroll_follows_caret_and_clamps() {
+        let v = Viewport::new(20.0).with_view_size(200.0, 100.0);
+        let v = v.scrolled_to_show_x(500.0);
+        assert_eq!(v.scroll_x, 500.0 - 200.0 + HORIZONTAL_MARGIN);
+        let v = v.scrolled_to_show_x(10.0);
+        assert_eq!(v.scroll_x, 0.0);
+        assert_eq!(v.scrolled_x_by(-10.0, 1000.0).scroll_x, 0.0);
+        assert_eq!(v.scrolled_x_by(5000.0, 1000.0).scroll_x, 1000.0 + HORIZONTAL_MARGIN - 200.0);
+        assert_eq!(v.page_lines(), 4);
     }
 
     #[test]

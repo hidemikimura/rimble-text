@@ -10,3 +10,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+
+[dev-dependencies]
+proptest.workspace = true
+
+[[bench]]
+name = "edit"
+harness = false

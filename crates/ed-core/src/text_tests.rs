@@ -1,0 +1,176 @@
+use super::*;
+use proptest::prelude::*;
+
+fn text(s: &str) -> (Text, AddBuffer) {
+    let mut add = AddBuffer::new();
+    (Text::from_str(s, &mut add), add)
+}
+
+fn content(t: &Text) -> String {
+    t.slice_to_string(0..t.len())
+}
+
+/// 参照実装: 文字列上で行頭オフセットを求める。
+fn reference_line_starts(s: &str) -> Vec<usize> {
+    let bytes = s.as_bytes();
+    let mut starts = vec![0];
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\r' if bytes.get(i + 1) == Some(&b'\n') => {
+                starts.push(i + 2);
+                i += 2;
+                continue;
+            }
+            b'\r' | b'\n' => starts.push(i + 1),
+            _ => {}
+        }
+        i += 1;
+    }
+    starts
+}
+
+#[test]
+fn replace_returns_new_text_and_keeps_old_snapshot() {
+    let (t, mut add) = text("hello world");
+    let edited = t.replace(6..11, "Rust", &mut add);
+    assert_eq!(content(&edited), "hello Rust");
+    assert_eq!(content(&t), "hello world");
+}
+
+#[test]
+fn lines_handle_lf_crlf_and_cr() {
+    let (t, _) = text("a\r\nb\nc\rd");
+    assert_eq!(t.line_count(), 4);
+    assert_eq!(t.line_text(0), "a");
+    assert_eq!(t.line_text(1), "b");
+    assert_eq!(t.line_text(2), "c");
+    assert_eq!(t.line_text(3), "d");
+    assert_eq!(t.line_start(1), 3);
+    assert_eq!(t.line_of_offset(2), 0, "between CR and LF belongs to the first line");
+    assert_eq!(t.line_of_offset(3), 1);
+}
+
+#[test]
+fn crlf_split_by_an_edit_is_still_one_break() {
+    let (t, mut add) = text("a\rb");
+    let t = t.replace(2..3, "\nb", &mut add); // "a\r" + "\nb" が別ピース
+    assert_eq!(content(&t), "a\r\nb");
+    assert_eq!(t.line_count(), 2);
+    assert_eq!(t.line_start(1), 3);
+    assert_eq!(t.line_range(0), 0..1);
+}
+
+#[test]
+fn converts_utf16_offsets() {
+    let (t, _) = text("aあ😀b");
+    assert_eq!(t.utf16_len(), 5);
+    assert_eq!(t.offset_to_utf16(4), 2);
+    assert_eq!(t.utf16_to_offset(2), 4);
+    assert_eq!(t.utf16_to_offset(3), 4, "inside surrogate pair snaps to char start");
+    assert_eq!(t.utf16_to_offset(99), t.len());
+}
+
+#[test]
+fn char_navigation_treats_crlf_and_multibyte_as_units() {
+    let (t, _) = text("a\r\nあ");
+    assert_eq!(t.next_char_offset(1), 3);
+    assert_eq!(t.prev_char_offset(3), 1);
+    assert_eq!(t.next_char_offset(3), 6);
+    assert_eq!(t.prev_char_offset(6), 3);
+    assert_eq!(t.clamp_offset(2), 1);
+    assert_eq!(t.clamp_offset(4), 3);
+}
+
+#[test]
+fn from_source_splits_large_input_and_reads_back() {
+    let s = "行\n".repeat(50_000);
+    let t = Text::from_source(Arc::new(s.clone().into_bytes()), 0..s.len());
+    assert_eq!(content(&t), s);
+    assert_eq!(t.line_count(), 50_001);
+    assert_eq!(t.line_start(40_000), 40_000 * 4);
+}
+
+#[test]
+fn typing_many_characters_keeps_tree_shallow() {
+    let (mut t, mut add) = text("");
+    for i in 0..20_000 {
+        t = t.insert(t.len() / 2, if i % 7 == 0 { "\n" } else { "x" }, &mut add);
+    }
+    assert_eq!(t.len(), 20_000);
+    assert!(t.depth() <= 8, "depth {}", t.depth());
+}
+
+#[derive(Clone, Debug)]
+enum Op {
+    Insert(usize, String),
+    Delete(usize, usize),
+}
+
+fn op_strategy() -> impl Strategy<Value = Op> {
+    let text = proptest::string::string_regex("[a-cあ😀\r\n]{0,12}").unwrap();
+    prop_oneof![
+        (any::<usize>(), text).prop_map(|(at, s)| Op::Insert(at, s)),
+        (any::<usize>(), 0usize..20).prop_map(|(at, len)| Op::Delete(at, len)),
+    ]
+}
+
+/// `s` 上の任意の整数を文字境界へ丸める。
+fn char_boundary(s: &str, raw: usize) -> usize {
+    let mut at = raw % (s.len() + 1);
+    while !s.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+proptest! {
+    // 試行回数は環境変数 PROPTEST_CASES で増やせる（既定 256）。
+
+    /// ランダムな編集列を String と突き合わせ、内容・行・UTF-16 の全ての問い合わせが一致すること。
+    #[test]
+    fn random_edits_match_string_model(initial in "[a-cあ\r\n]{0,40}", ops in proptest::collection::vec(op_strategy(), 0..60)) {
+        let (mut t, mut add) = text(&initial);
+        let mut model = initial.clone();
+        let mut snapshots = vec![(t.clone(), model.clone())];
+        for op in ops {
+            match op {
+                Op::Insert(at, s) => {
+                    let at = char_boundary(&model, at);
+                    t = t.insert(at, &s, &mut add);
+                    model.insert_str(at, &s);
+                }
+                Op::Delete(at, len) => {
+                    let start = char_boundary(&model, at);
+                    let end = char_boundary(&model, start + len.min(model.len() - start));
+                    t = t.delete(start..end.max(start));
+                    model.replace_range(start..end.max(start), "");
+                }
+            }
+            snapshots.push((t.clone(), model.clone()));
+        }
+        prop_assert_eq!(content(&t), model.clone());
+        prop_assert_eq!(t.len(), model.len());
+        prop_assert_eq!(t.utf16_len(), model.encode_utf16().count());
+
+        let starts = reference_line_starts(&model);
+        prop_assert_eq!(t.line_count(), starts.len());
+        for (line, &start) in starts.iter().enumerate() {
+            prop_assert_eq!(t.line_start(line), start);
+        }
+        for (i, _) in model.char_indices().chain(std::iter::once((model.len(), ' '))) {
+            let expected_line = starts.iter().rposition(|&s| s <= i).unwrap();
+            let inside_crlf = i > 0 && model.as_bytes()[i - 1] == b'\r' && model.as_bytes().get(i) == Some(&b'\n');
+            if !inside_crlf {
+                prop_assert_eq!(t.line_of_offset(i), expected_line);
+            }
+            let u = model[..i].encode_utf16().count();
+            prop_assert_eq!(t.offset_to_utf16(i), u);
+            prop_assert_eq!(t.utf16_to_offset(u), i);
+        }
+        // 過去のスナップショットは編集の影響を受けない（永続性）。
+        for (snapshot, expected) in snapshots {
+            prop_assert_eq!(content(&snapshot), expected);
+        }
+    }
+}

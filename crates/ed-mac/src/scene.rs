@@ -1,97 +1,198 @@
 //! 1フレーム分の描画命令（矩形インスタンス列）を組み立てる。可視行だけを触る。
+//!
+//! 重ね順（後に積んだものが上）: テキスト領域（現在行・選択・文字・キャレット）→ 行番号の溝 → タブバー。
+//! 溝とタブバーは不透明なので、横・縦にスクロールしたテキストを覆い隠す。
+
+use std::ops::Range;
+
+use ed_core::{Selection, Text};
 
 use crate::glyph_atlas::{AtlasError, GlyphAtlas, GlyphKey};
+use crate::ime::{DisplayLine, ImeDocument};
 use crate::renderer::{Instance, KIND_COLOR_GLYPH, KIND_MASK_GLYPH, KIND_SOLID};
-use crate::scratch_buffer::{DisplayLine, ScratchBuffer};
+use crate::scene_chrome;
+use crate::tab_bar::TAB_BAR_HEIGHT;
 use crate::text_layout::{LineLayout, Shaper};
-use crate::viewport::Viewport;
+use crate::utf16::utf16_to_byte;
+use crate::workspace::{Tab, Workspace};
 
-/// テキスト領域左端の余白（ポイント）。
-pub const TEXT_LEFT: f64 = 8.0;
-/// キャレットの幅（ポイント）。
+/// テキスト領域の上端（タブバーの下）。
+pub const TEXT_TOP: f64 = TAB_BAR_HEIGHT;
+/// 行番号の溝の左右の余白と、溝とテキストの間隔（ポイント）。
+const GUTTER_PAD_LEFT: f64 = 12.0;
+const GUTTER_PAD_RIGHT: f64 = 10.0;
+const TEXT_PAD_LEFT: f64 = 6.0;
+/// 行番号の最小桁数。
+const MIN_GUTTER_DIGITS: usize = 3;
 const CARET_WIDTH: f64 = 1.5;
-/// 未確定文字列の下線の太さ（ポイント）。変換中の文節は太くする。
 const UNDERLINE_THIN: f64 = 1.0;
 const UNDERLINE_THICK: f64 = 2.0;
-/// ベースラインから下線までの距離（ポイント）。
+/// ベースラインから下線までの距離。
 const UNDERLINE_OFFSET: f64 = 3.0;
 
 pub const BACKGROUND: [f64; 4] = [0.13, 0.14, 0.16, 1.0];
-const TEXT_COLOR: [f32; 4] = [0.86, 0.87, 0.89, 1.0];
+pub const TEXT_COLOR: [f32; 4] = [0.86, 0.87, 0.89, 1.0];
 const CARET_COLOR: [f32; 4] = [0.98, 0.80, 0.30, 1.0];
 const CURRENT_LINE_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 0.05];
+const SELECTION_COLOR: [f32; 4] = [0.30, 0.42, 0.62, 0.55];
 const UNDERLINE_COLOR: [f32; 4] = [0.86, 0.87, 0.89, 0.9];
 
-pub struct SceneInput<'a> {
-    pub buffer: &'a ScratchBuffer,
-    pub viewport: &'a Viewport,
+/// ビュー全体の配置。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Geometry {
+    pub width: f64,
+    pub height: f64,
+    pub gutter_width: f64,
+}
+
+impl Geometry {
+    pub fn new(width: f64, height: f64, line_count: usize, digit_width: f64) -> Self {
+        let digits = line_count.max(1).ilog10() as usize + 1;
+        let gutter_width =
+            (digits.max(MIN_GUTTER_DIGITS) as f64 * digit_width + GUTTER_PAD_LEFT + GUTTER_PAD_RIGHT).ceil();
+        Self { width, height, gutter_width }
+    }
+
+    /// 行内 x = 0（横スクロールなし）のビュー座標。
+    pub fn text_left(&self) -> f64 {
+        self.gutter_width + TEXT_PAD_LEFT
+    }
+
+    /// テキスト領域の大きさ（Viewport に渡す）。
+    pub fn text_area_size(&self) -> (f64, f64) {
+        ((self.width - self.text_left()).max(0.0), (self.height - TEXT_TOP).max(0.0))
+    }
+
+    pub fn gutter_number_right(&self) -> f64 {
+        self.gutter_width - GUTTER_PAD_RIGHT
+    }
+}
+
+/// インスタンス列を積む道具。座標はポイントで受け取り、ピクセルに丸めて積む。
+pub struct Painter<'a> {
+    pub out: Vec<Instance>,
+    pub shaper: &'a mut Shaper,
+    pub atlas: &'a mut GlyphAtlas,
     pub scale: f64,
-    pub view_width: f64,
+    pub geometry: Geometry,
 }
 
-/// 可視行のグリフ・キャレット・未確定文字列の下線を並べる。
-///
-/// アトラスが満杯なら `Err` を返す。呼び出し側はアトラスを作り直してから再試行する。
-pub fn build(shaper: &mut Shaper, atlas: &mut GlyphAtlas, input: &SceneInput<'_>) -> Result<Vec<Instance>, AtlasError> {
-    let mut out = Vec::new();
-    let buffer = input.buffer;
-    let cursor = buffer.cursor();
-    for line in input.viewport.visible_lines(buffer.line_count()) {
-        let Some(display) = buffer.display_line(line) else { continue };
-        let top = input.viewport.line_top(line);
-        let layout = shaper.layout(&display.text);
-        if line == cursor.line {
-            out.push(rect(input.scale, 0.0, top, input.view_width, shaper.line_height, CURRENT_LINE_COLOR));
+impl Painter<'_> {
+    pub fn rect(&mut self, x: f64, y: f64, width: f64, height: f64, color: [f32; 4]) {
+        self.out.push(rect(self.scale, x, y, width, height, color));
+    }
+
+    /// 1行分のグリフを積む。`x` は行頭、`top` は行の上端。`max_width` を超えるグリフは省く。
+    pub fn glyphs(
+        &mut self,
+        layout: &LineLayout,
+        x: f64,
+        top: f64,
+        color: [f32; 4],
+        max_width: f64,
+    ) -> Result<(), AtlasError> {
+        let baseline = top + self.shaper.baseline;
+        for glyph in &layout.glyphs {
+            if glyph.x >= max_width || x + glyph.x > self.geometry.width {
+                break;
+            }
+            let font = self.shaper.font(glyph.font);
+            let key = GlyphKey { font: glyph.font, glyph: glyph.glyph };
+            let Some(entry) = self.atlas.get_or_insert(key, &font.font, font.is_color)? else { continue };
+            let pen_x = ((x + glyph.x) * self.scale).round();
+            let pen_y = ((baseline - glyph.y) * self.scale).round();
+            self.out.push(Instance {
+                pos: [(pen_x + f64::from(entry.left)) as f32, (pen_y - f64::from(entry.top)) as f32],
+                size: [entry.width as f32, entry.height as f32],
+                uv_pos: [entry.x as f32, entry.y as f32],
+                uv_size: [entry.width as f32, entry.height as f32],
+                color,
+                kind: if entry.is_color { KIND_COLOR_GLYPH } else { KIND_MASK_GLYPH },
+                _pad: [0; 3],
+            });
         }
-        push_glyphs(&mut out, shaper, atlas, &layout, top, input.scale)?;
-        push_underlines(&mut out, &layout, &display, top + shaper.baseline, input.scale);
-        if line == cursor.line {
-            let x = TEXT_LEFT + layout.x_for_byte(buffer.caret_display_byte());
-            out.push(rect(input.scale, x, top, CARET_WIDTH, shaper.line_height, CARET_COLOR));
+        Ok(())
+    }
+}
+
+/// フレームを組み立てる。戻り値の2つ目は可視行の最大幅（横スクロールの上限に使う）。
+pub fn build(painter: &mut Painter<'_>, workspace: &Workspace) -> Result<f64, AtlasError> {
+    let tab = workspace.active();
+    let content_width = text_area(painter, tab)?;
+    scene_chrome::gutter(painter, tab)?;
+    scene_chrome::tab_bar(painter, workspace)?;
+    Ok(content_width)
+}
+
+fn text_area(p: &mut Painter<'_>, tab: &Tab) -> Result<f64, AtlasError> {
+    let text = tab.document.buffer.text();
+    let viewport = &tab.view.viewport;
+    let primary = tab.view.selections.primary();
+    let doc = ImeDocument { text, caret: primary.head, marked: tab.view.marked.as_ref() };
+    let lines = viewport.visible_lines(text.line_count());
+    let selections = selections_in(tab, text, &lines);
+    let origin_x = p.geometry.text_left() - viewport.scroll_x;
+    let newline_width = p.shaper.line_height / 3.0;
+    let mut content_width: f64 = 0.0;
+    for line in lines {
+        let display = doc.display_line(line);
+        let layout = p.shaper.layout(&display.text);
+        let top = TEXT_TOP + viewport.line_top(line);
+        let line_width = layout.x_for_byte(display.text.len());
+        content_width = content_width.max(line_width);
+        let range = text.line_range(line);
+        if selections.iter().any(|s| range.contains(&s.head) || s.head == range.end) {
+            p.rect(0.0, top, p.geometry.width, p.shaper.line_height, CURRENT_LINE_COLOR);
+        }
+        for sel in selections.iter().filter(|s| !s.is_empty()) {
+            let r = sel.range();
+            if r.start > range.end || r.end <= range.start {
+                continue;
+            }
+            let x0 = layout.x_for_byte(display.display_byte(r.start.max(range.start)));
+            let x1 = if r.end > range.end {
+                line_width + newline_width
+            } else {
+                layout.x_for_byte(display.display_byte(r.end))
+            };
+            p.rect(origin_x + x0, top, x1 - x0, p.shaper.line_height, SELECTION_COLOR);
+        }
+        p.glyphs(&layout, origin_x, top, TEXT_COLOR, f64::INFINITY)?;
+        underlines(p, &layout, &display, origin_x, top);
+        for sel in selections.iter().filter(|s| range.start <= s.head && s.head <= range.end) {
+            let byte = caret_display_byte(tab, &display, sel, primary.head);
+            let x = origin_x + layout.x_for_byte(byte);
+            p.rect(x, top, CARET_WIDTH, p.shaper.line_height, CARET_COLOR);
         }
     }
-    Ok(out)
+    Ok(content_width)
 }
 
-fn push_glyphs(
-    out: &mut Vec<Instance>,
-    shaper: &Shaper,
-    atlas: &mut GlyphAtlas,
-    layout: &LineLayout,
-    top: f64,
-    scale: f64,
-) -> Result<(), AtlasError> {
-    let baseline = top + shaper.baseline;
-    for glyph in &layout.glyphs {
-        let font = shaper.font(glyph.font);
-        let key = GlyphKey { font: glyph.font, glyph: glyph.glyph };
-        let Some(entry) = atlas.get_or_insert(key, &font.font, font.is_color)? else { continue };
-        let pen_x = ((TEXT_LEFT + glyph.x) * scale).round();
-        let pen_y = ((baseline - glyph.y) * scale).round();
-        out.push(Instance {
-            pos: [(pen_x + f64::from(entry.left)) as f32, (pen_y - f64::from(entry.top)) as f32],
-            size: [entry.width as f32, entry.height as f32],
-            uv_pos: [entry.x as f32, entry.y as f32],
-            uv_size: [entry.width as f32, entry.height as f32],
-            color: TEXT_COLOR,
-            kind: if entry.is_color { KIND_COLOR_GLYPH } else { KIND_MASK_GLYPH },
-            _pad: [0; 3],
-        });
-    }
-    Ok(())
+/// 可視行に関わる選択範囲だけを集める。
+fn selections_in(tab: &Tab, text: &Text, lines: &Range<usize>) -> Vec<Selection> {
+    let start = text.line_start(lines.start);
+    let end = text.line_start(lines.end);
+    tab.view.selections.iter().filter(|s| s.range().end >= start && s.range().start <= end).copied().collect()
 }
 
-fn push_underlines(out: &mut Vec<Instance>, layout: &LineLayout, display: &DisplayLine, baseline: f64, scale: f64) {
-    let y = baseline + UNDERLINE_OFFSET;
-    if let Some(marked) = &display.marked {
-        let x0 = layout.x_for_byte(marked.start);
-        let x1 = layout.x_for_byte(marked.end);
-        out.push(rect(scale, TEXT_LEFT + x0, y, x1 - x0, UNDERLINE_THIN, UNDERLINE_COLOR));
+/// キャレットを描く表示行内の位置。未確定中の主カーソルは変換中の文節の末尾。
+fn caret_display_byte(tab: &Tab, display: &DisplayLine, sel: &Selection, primary_head: usize) -> usize {
+    match (&tab.view.marked, &display.marked) {
+        (Some(m), Some(range)) if sel.head == primary_head => {
+            range.start + utf16_to_byte(&m.text, m.selected_utf16.end)
+        }
+        _ => display.display_byte(sel.head),
     }
-    if let Some(selected) = &display.marked_selected {
-        let x0 = layout.x_for_byte(selected.start);
-        let x1 = layout.x_for_byte(selected.end);
-        out.push(rect(scale, TEXT_LEFT + x0, y, x1 - x0, UNDERLINE_THICK, UNDERLINE_COLOR));
+}
+
+fn underlines(p: &mut Painter<'_>, layout: &LineLayout, display: &DisplayLine, origin_x: f64, top: f64) {
+    let y = top + p.shaper.baseline + UNDERLINE_OFFSET;
+    for (range, thickness) in [(&display.marked, UNDERLINE_THIN), (&display.marked_selected, UNDERLINE_THICK)] {
+        if let Some(range) = range {
+            let x0 = layout.x_for_byte(range.start);
+            let x1 = layout.x_for_byte(range.end);
+            p.rect(origin_x + x0, y, x1 - x0, thickness, UNDERLINE_COLOR);
+        }
     }
 }
 
@@ -120,5 +221,14 @@ mod tests {
         assert_eq!(r.pos, [2.0, 6.0]);
         assert_eq!(r.size, [1.0, 1.0]);
         assert_eq!(r.kind, KIND_SOLID);
+    }
+
+    #[test]
+    fn gutter_grows_with_line_count_digits() {
+        let small = Geometry::new(800.0, 600.0, 10, 8.0);
+        let large = Geometry::new(800.0, 600.0, 123_456, 8.0);
+        assert_eq!(small.gutter_width, (3.0 * 8.0 + GUTTER_PAD_LEFT + GUTTER_PAD_RIGHT));
+        assert_eq!(large.gutter_width, (6.0 * 8.0 + GUTTER_PAD_LEFT + GUTTER_PAD_RIGHT));
+        assert_eq!(small.text_area_size(), (800.0 - small.text_left(), 600.0 - TEXT_TOP));
     }
 }

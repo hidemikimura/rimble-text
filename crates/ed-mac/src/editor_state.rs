@@ -1,50 +1,65 @@
-//! エディタビューの状態と、描画・座標変換。ObjC クラス（editor_view）から呼ばれる。
+//! エディタビューの状態（タブ群・シェイパー・描画器）と、それに対する操作。ObjC クラスから呼ばれる。
+//!
+//! AppKit に触る処理（クリップボード・パネル・アラート）は editor_view 側で行い、ここは持たない。
 
+use std::time::Instant;
+
+use ed_core::{EditKind, Selection, Selections};
 use objc2::rc::Retained;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_quartz_core::CAMetalLayer;
 
-use crate::glyph_atlas::AtlasError;
+use crate::commands::{EditCommand, INDENT};
+use crate::editing;
+use crate::glyph_atlas::{AtlasError, GlyphAtlas};
 use crate::gpu::GpuContext;
+use crate::ime::{ImeDocument, MarkedText};
+use crate::metrics::CoreTextMetrics;
+use crate::motion::{self, MoveContext};
 use crate::renderer::Renderer;
-use crate::sample_text::sample_lines;
-use crate::scene::{self, BACKGROUND, SceneInput, TEXT_LEFT};
-use crate::scratch_buffer::ScratchBuffer;
+use crate::scene::{self, BACKGROUND, Geometry, Painter, TEXT_TOP};
 use crate::signpost;
 use crate::startup::{StartupClock, mark};
 use crate::text_layout::Shaper;
-use crate::viewport::Viewport;
+use crate::workspace::{Tab, Workspace};
 
 pub struct EditorState {
-    pub buffer: ScratchBuffer,
-    pub viewport: Viewport,
+    pub workspace: Workspace,
     shaper: Shaper,
     renderer: Option<Renderer>,
     scale: f64,
     view_size: CGSize,
+    /// 数字1文字の幅（行番号の溝の幅に使う）。
+    digit_width: f64,
+    /// 直前のフレームでの可視行の最大幅（横スクロールの上限）。
+    content_width: f64,
     /// 最初のフレームを出すまで保持し、出したら `None` にする。
     startup: Option<StartupClock>,
+    /// キー入力から描画までの区間（Instruments で入力遅延を見る）。
+    input_latency: Option<signpost::Interval>,
 }
 
 impl EditorState {
     pub fn new(startup: StartupClock) -> Self {
-        let shaper = Shaper::new();
+        let mut shaper = Shaper::new();
         mark(c"font loaded");
+        let digit_width = shaper.layout("0").x_for_byte(1);
         #[allow(unused_mut)]
-        let mut buffer = ScratchBuffer::new(sample_lines());
+        let mut workspace = Workspace::new(shaper.line_height);
         #[cfg(debug_assertions)]
         if std::env::var_os(crate::frame_dump::DEMO_MARKED_ENV).is_some() {
-            buffer.set_cursor(crate::scratch_buffer::Cursor { line: 1, byte: 6 });
-            buffer.set_marked_text("にほんごにゅうりょく", 0..4, None);
+            crate::frame_dump::fill_demo(workspace.active_mut());
         }
         Self {
-            buffer,
-            viewport: Viewport::new(shaper.line_height),
+            workspace,
             shaper,
             renderer: None,
             scale: 1.0,
             view_size: CGSize::new(0.0, 0.0),
+            digit_width,
+            content_width: 0.0,
             startup: Some(startup),
+            input_latency: None,
         }
     }
 
@@ -52,9 +67,20 @@ impl EditorState {
         self.shaper.line_height
     }
 
+    pub fn geometry(&self) -> Geometry {
+        let lines = self.workspace.active().document.buffer.text().line_count();
+        Geometry::new(self.view_size.width, self.view_size.height, lines, self.digit_width)
+    }
+
     pub fn set_view_size(&mut self, size: CGSize) {
         self.view_size = size;
-        self.viewport = self.viewport.with_view_height(size.height);
+        self.sync_viewports();
+    }
+
+    /// 溝の幅（行数の桁数）が変わるとテキスト領域の幅も変わるので、描画前に揃える。
+    fn sync_viewports(&mut self) {
+        let (width, height) = self.geometry().text_area_size();
+        self.workspace.set_view_size(width, height);
     }
 
     pub fn set_scale(&mut self, scale: f64) {
@@ -69,34 +95,213 @@ impl EditorState {
         }
     }
 
-    pub fn scroll_by(&mut self, delta_y: f64) {
-        self.viewport = self.viewport.scrolled_by(delta_y, self.buffer.line_count());
+    pub fn begin_input(&mut self) {
+        self.input_latency.get_or_insert_with(|| signpost::interval(c"input to frame"));
     }
 
-    pub fn reveal_cursor(&mut self) {
-        let line = self.buffer.cursor().line;
-        self.viewport = self.viewport.scrolled_to_show(line, self.buffer.line_count());
+    pub fn scroll_by(&mut self, delta_x: f64, delta_y: f64) {
+        let content_width = self.content_width;
+        let tab = self.workspace.active_mut();
+        let lines = tab.document.buffer.text().line_count();
+        let viewport = tab.view.viewport.scrolled_by(delta_y, lines);
+        tab.view.viewport = viewport.scrolled_x_by(delta_x, content_width);
     }
+
+    /// 主カーソルが見えるように縦横にスクロールする。
+    pub fn reveal_cursor(&mut self) {
+        self.sync_viewports();
+        let tab = self.workspace.active();
+        let text = tab.document.buffer.text();
+        let head = tab.view.selections.primary().head;
+        let line = text.line_of_offset(head);
+        let display = ImeDocument { text, caret: head, marked: tab.view.marked.as_ref() }.display_line(line);
+        let x = self.shaper.layout(&display.text).x_for_byte(display.display_byte(head));
+        let lines = text.line_count();
+        let tab = self.workspace.active_mut();
+        tab.view.viewport = tab.view.viewport.scrolled_to_show(line, lines).scrolled_to_show_x(x);
+    }
+
+    // ---- 編集 ----
+
+    /// 編集コマンドを実行する。戻り値はカーソルを見える位置へスクロールすべきか。
+    pub fn apply(&mut self, command: EditCommand, now: Instant) -> bool {
+        let Self { workspace, shaper, .. } = self;
+        let tab = workspace.active_mut();
+        let mut metrics = CoreTextMetrics { shaper };
+        match command {
+            EditCommand::Move(motion, extend) => {
+                tab.document.buffer.break_undo_group();
+                let text = tab.document.buffer.text().clone();
+                let page_lines = tab.view.viewport.page_lines();
+                let mut ctx = MoveContext { text: &text, metrics: &mut metrics, page_lines };
+                tab.view.selections = ctx.move_all(&tab.view.selections, motion, extend);
+            }
+            EditCommand::Delete(motion) => editing::delete(tab, motion, &mut metrics, now),
+            EditCommand::DeleteToLineStart => editing::delete_to_line_start(tab, now),
+            EditCommand::Newline => editing::insert_newline(tab, now),
+            EditCommand::InsertTab => editing::type_text(tab, INDENT, now),
+            EditCommand::SelectAll => tab.view.selections = motion::select_all(tab.document.buffer.text()),
+            EditCommand::SingleCaret => {
+                let head = tab.view.selections.primary().head;
+                tab.view.selections = Selections::caret(head);
+            }
+            EditCommand::ScrollPage(down) => {
+                let delta = tab.view.viewport.page_lines() as f64 * tab.view.viewport.line_height;
+                let lines = tab.document.buffer.text().line_count();
+                tab.view.viewport = tab.view.viewport.scrolled_by(if down { delta } else { -delta }, lines);
+                return false;
+            }
+            EditCommand::ScrollToEdge(end) => {
+                let lines = tab.document.buffer.text().line_count();
+                tab.view.viewport = tab.view.viewport.scrolled_by(if end { f64::MAX } else { f64::MIN }, lines);
+                return false;
+            }
+        }
+        true
+    }
+
+    /// 編集可能なアクティブタブ（読み込み中は `None`）。
+    pub fn editable_tab(&mut self) -> Option<&mut Tab> {
+        let tab = self.workspace.active_mut();
+        (!tab.document.loading).then_some(tab)
+    }
+
+    // ---- IME（NSTextInputClient）----
+
+    fn ime_document(&self) -> ImeDocument<'_> {
+        let tab = self.workspace.active();
+        ImeDocument {
+            text: tab.document.buffer.text(),
+            caret: tab.view.selections.primary().head,
+            marked: tab.view.marked.as_ref(),
+        }
+    }
+
+    /// 確定文字列の挿入。未確定文字列があればそれを置き換える。
+    pub fn insert_text(&mut self, text: &str, replacement: Option<std::ops::Range<usize>>, now: Instant) {
+        let Some(tab) = self.editable_tab() else { return };
+        if tab.view.marked.take().is_none()
+            && let Some(range) = replacement
+        {
+            select_utf16(tab, range);
+        }
+        editing::type_text(tab, text, now);
+    }
+
+    /// 未確定文字列の設定。変換開始時に選択範囲があれば先に消す。空文字列なら未確定状態を解除する。
+    pub fn set_marked_text(
+        &mut self,
+        text: &str,
+        selected: std::ops::Range<usize>,
+        replacement: Option<std::ops::Range<usize>>,
+        now: Instant,
+    ) {
+        let Some(tab) = self.editable_tab() else { return };
+        if tab.view.marked.is_none() {
+            if let Some(range) = replacement {
+                select_utf16(tab, range);
+            }
+            if tab.view.selections.iter().any(|s| !s.is_empty()) {
+                tab.view.selections = tab.document.buffer.insert(&tab.view.selections, "", EditKind::Other, now);
+            }
+        }
+        tab.view.marked = (!text.is_empty()).then(|| MarkedText::new(text.to_owned(), selected));
+    }
+
+    /// 未確定文字列をそのまま確定する。
+    pub fn unmark_text(&mut self, now: Instant) {
+        let Some(tab) = self.editable_tab() else { return };
+        if let Some(marked) = tab.view.marked.take() {
+            editing::type_text(tab, &marked.text, now);
+        }
+    }
+
+    pub fn has_marked_text(&self) -> bool {
+        self.workspace.active().view.marked.is_some()
+    }
+
+    pub fn selected_range_utf16(&self) -> std::ops::Range<usize> {
+        let selection = self.workspace.active().view.selections.primary().range();
+        self.ime_document().selected_range(selection)
+    }
+
+    pub fn marked_range_utf16(&self) -> Option<std::ops::Range<usize>> {
+        self.ime_document().marked_range()
+    }
+
+    pub fn substring_utf16(&self, range: std::ops::Range<usize>) -> (String, std::ops::Range<usize>) {
+        self.ime_document().substring(range)
+    }
+
+    /// 表示上の文書の UTF-16 範囲の先頭行部分を囲む矩形（ビュー座標、y 下向き）。
+    pub fn rect_for_utf16_range(&mut self, start: usize, end: usize) -> CGRect {
+        let (from_line, from_byte) = self.ime_document().display_position(start);
+        let (to_line, to_byte) = self.ime_document().display_position(end.max(start));
+        let display = self.ime_document().display_line(from_line);
+        let layout = self.shaper.layout(&display.text);
+        let x0 = layout.x_for_byte(from_byte);
+        let x1 = if to_line == from_line { layout.x_for_byte(to_byte) } else { x0 };
+        let viewport = self.workspace.active().view.viewport;
+        let left = self.geometry().text_left() - viewport.scroll_x;
+        let top = TEXT_TOP + viewport.line_top(from_line);
+        CGRect::new(CGPoint::new(left + x0, top), CGSize::new((x1 - x0).max(0.0), self.shaper.line_height))
+    }
+
+    /// ビュー座標の点にある文字位置（表示上の文書の UTF-16）。
+    pub fn utf16_at_point(&mut self, point: CGPoint) -> usize {
+        let (line, byte) = self.display_position_at_point(point);
+        self.ime_document().display_utf16(line, byte)
+    }
+
+    /// ビュー座標の点にある（行, 表示行内バイト位置）。
+    fn display_position_at_point(&mut self, point: CGPoint) -> (usize, usize) {
+        let geometry = self.geometry();
+        let viewport = self.workspace.active().view.viewport;
+        let lines = self.workspace.active().document.buffer.text().line_count();
+        let line = viewport.line_at_y(point.y - TEXT_TOP, lines);
+        let display = self.ime_document().display_line(line);
+        let x = point.x - geometry.text_left() + viewport.scroll_x;
+        (line, self.shaper.layout(&display.text).byte_for_x(x))
+    }
+
+    /// ビュー座標の点にあるバッファ上のオフセット（未確定文字列は無視）。
+    pub fn offset_at_point(&mut self, point: CGPoint) -> usize {
+        let (line, byte) = self.display_position_at_point(point);
+        self.ime_document().display_line(line).buffer_offset(byte)
+    }
+
+    // ---- 描画 ----
 
     /// 1フレーム描く。`layer` は最初の呼び出しで Renderer の生成に使う。
     pub fn render(&mut self, layer: &Retained<CAMetalLayer>) {
         let _frame = signpost::interval(c"frame");
+        self.sync_viewports();
         let scale = self.scale;
         let first = self.startup.is_some();
         let renderer = self.renderer.get_or_insert_with(|| Renderer::new(GpuContext::new(), layer.clone(), scale));
         if first {
             mark(c"renderer ready");
         }
-        let input =
-            SceneInput { buffer: &self.buffer, viewport: &self.viewport, scale, view_width: self.view_size.width };
-        let instances = match scene::build(&mut self.shaper, &mut renderer.atlas, &input) {
-            Ok(instances) => instances,
+        let geometry = Geometry::new(
+            self.view_size.width,
+            self.view_size.height,
+            self.workspace.active().document.buffer.text().line_count(),
+            self.digit_width,
+        );
+        let (shaper, workspace) = (&mut self.shaper, &self.workspace);
+        let mut build = |atlas: &mut GlyphAtlas| {
+            let mut painter = Painter { out: Vec::new(), shaper: &mut *shaper, atlas, scale, geometry };
+            scene::build(&mut painter, workspace).map(|width| (painter.out, width))
+        };
+        let (instances, width) = match build(&mut renderer.atlas) {
+            Ok(frame) => frame,
             Err(AtlasError::Full) => {
                 renderer.wait_for_gpu();
                 renderer.atlas.reset(scale);
-                scene::build(&mut self.shaper, &mut renderer.atlas, &input).unwrap_or_default()
+                build(&mut renderer.atlas).unwrap_or_default()
             }
         };
+        self.content_width = width;
         if first {
             mark(c"scene built");
         }
@@ -108,34 +313,17 @@ impl EditorState {
             }) as Box<dyn Fn()>
         });
         renderer.render(drawable_size, BACKGROUND, &instances, on_presented);
+        self.input_latency = None;
         if first {
             mark(c"first frame committed");
         }
     }
+}
 
-    /// 表示上の文書の UTF-16 範囲の先頭行部分を囲む矩形（ビュー座標、y下向き）。
-    pub fn rect_for_utf16_range(&mut self, start: usize, end: usize) -> CGRect {
-        let from = self.buffer.display_position_from_utf16(start);
-        let to = self.buffer.display_position_from_utf16(end.max(start));
-        let display = self.buffer.display_line(from.line).map(|d| d.text).unwrap_or_default();
-        let layout = self.shaper.layout(&display);
-        let x0 = layout.x_for_byte(from.byte);
-        let x1 = if to.line == from.line { layout.x_for_byte(to.byte) } else { x0 };
-        let top = self.viewport.line_top(from.line);
-        CGRect::new(CGPoint::new(TEXT_LEFT + x0, top), CGSize::new((x1 - x0).max(0.0), self.shaper.line_height))
-    }
-
-    /// ビュー座標の点にある文字位置（表示上の文書の UTF-16）。
-    pub fn utf16_at_point(&mut self, point: CGPoint) -> usize {
-        let (line, byte) = self.display_position_at_point(point);
-        self.buffer.utf16_from_display_position(line, byte)
-    }
-
-    /// ビュー座標の点にある（表示行, 行内バイト位置）。
-    pub fn display_position_at_point(&mut self, point: CGPoint) -> (usize, usize) {
-        let line = self.viewport.line_at_y(point.y, self.buffer.line_count());
-        let display = self.buffer.display_line(line).map(|d| d.text).unwrap_or_default();
-        let byte = self.shaper.layout(&display).byte_for_x(point.x - TEXT_LEFT);
-        (line, byte)
-    }
+/// 表示上の文書の UTF-16 範囲（未確定文字列なし）を選択する。
+fn select_utf16(tab: &mut Tab, range: std::ops::Range<usize>) {
+    let text = tab.document.buffer.text();
+    let start = text.utf16_to_offset(range.start);
+    let end = text.utf16_to_offset(range.end.max(range.start));
+    tab.view.selections = Selections::single(Selection::new(start, end));
 }

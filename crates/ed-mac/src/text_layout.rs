@@ -7,9 +7,14 @@ use std::collections::HashMap;
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
 
-use objc2_core_foundation::{CFAttributedString, CFDictionary, CFRange, CFRetained, CFString, CFType, CGPoint};
+use objc2_core_foundation::{
+    CFArray, CFAttributedString, CFDictionary, CFRange, CFRetained, CFString, CFType, CGPoint,
+};
 use objc2_core_graphics::CGGlyph;
-use objc2_core_text::{CTFont, CTFontSymbolicTraits, CTFontUIFontType, CTLine, CTRun, kCTFontAttributeName};
+use objc2_core_text::{
+    CTFont, CTFontSymbolicTraits, CTFontUIFontType, CTLine, CTParagraphStyle, CTParagraphStyleSetting,
+    CTParagraphStyleSpecifier, CTRun, kCTFontAttributeName, kCTParagraphStyleAttributeName,
+};
 
 use crate::utf16::byte_to_utf16;
 
@@ -17,6 +22,8 @@ use crate::utf16::byte_to_utf16;
 pub const FONT_SIZE: f64 = 14.0;
 /// 行の高さ = (ascent + descent + leading) × この係数。
 const LINE_HEIGHT_FACTOR: f64 = 1.25;
+/// タブ1つの幅（空白の数）。設定は M5。
+const TAB_WIDTH: usize = 4;
 /// 行レイアウトキャッシュの上限。超えたら全破棄する（M0 の簡易方式）。
 const LAYOUT_CACHE_LIMIT: usize = 4096;
 
@@ -89,6 +96,12 @@ impl Shaper {
             baseline: ((line_height - natural_height) / 2.0 + ascent).round(),
         };
         shaper.font_id(&font);
+        // タブ幅は空白 TAB_WIDTH 文字分にする（CoreText の既定は 28pt 間隔）。
+        let interval = shaper.shape(&" ".repeat(TAB_WIDTH)).x_for_byte(TAB_WIDTH);
+        let style = tab_paragraph_style(interval);
+        // SAFETY: 両キーとも CoreText が提供する静的な CFString。
+        let keys: [&CFString; 2] = unsafe { [kCTFontAttributeName, kCTParagraphStyleAttributeName] };
+        shaper.attributes = CFDictionary::from_slices(&keys, &[font.as_ref(), style.as_ref()]);
         shaper
     }
 
@@ -169,4 +182,24 @@ impl Shaper {
             .push(FontEntry { font: font.clone(), is_color: traits.contains(CTFontSymbolicTraits::TraitColorGlyphs) });
         FontId((self.fonts.len() - 1) as u32)
     }
+}
+
+/// 既定のタブ位置をなくし、`interval` ごとにタブを止める段落スタイル。
+fn tab_paragraph_style(interval: f64) -> CFRetained<CTParagraphStyle> {
+    let no_stops: CFRetained<CFArray<CFType>> = CFArray::empty();
+    let stops_ptr: *const CFArray<CFType> = &*no_stops;
+    let settings = [
+        CTParagraphStyleSetting {
+            spec: CTParagraphStyleSpecifier::TabStops,
+            valueSize: size_of::<*const CFArray<CFType>>(),
+            value: NonNull::from(&stops_ptr).cast(),
+        },
+        CTParagraphStyleSetting {
+            spec: CTParagraphStyleSpecifier::DefaultTabInterval,
+            valueSize: size_of::<f64>(),
+            value: NonNull::from(&interval).cast(),
+        },
+    ];
+    // SAFETY: 各設定の値は指定した型・大きさで、この呼び出しの間生きている（CoreText が複製する）。
+    unsafe { CTParagraphStyle::new(settings.as_ptr(), settings.len()) }
 }

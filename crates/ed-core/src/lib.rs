@@ -1,3 +1,24 @@
-//! ed-core: ピースツリー、選択範囲、Undo、行インデックス、コマンド定義。
+//! ed-core: テキストバッファ（永続ピースツリー）、選択範囲、Undo、編集。
 //!
-//! UI非依存・stdのみに依存する。実装はM1で行う（docs/DESIGN.md 4章）。
+//! UI 非依存で std のみに依存する（テストは proptest を使う）。設計は docs/DESIGN.md 4章。
+
+mod buffer;
+mod edit;
+mod history;
+mod line_ending;
+mod piece;
+mod selection;
+mod summary;
+mod text;
+mod tree;
+mod words;
+
+pub use buffer::Buffer;
+pub use edit::{Edit, edit_selections};
+pub use history::{EditKind, GROUP_INTERVAL, History, Revision};
+pub use line_ending::LineEnding;
+pub use piece::{AddBuffer, ByteSource, MAX_PIECE_LEN};
+pub use selection::{Selection, Selections};
+pub use summary::TextSummary;
+pub use text::Text;
+pub use words::{next_word_end, prev_word_start};

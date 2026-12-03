@@ -1,4 +1,4 @@
-//! M0 の描画検証用の固定テキスト（ASCII・日本語・絵文字を含む数百行）。
+//! デバッグビルドの描画確認用の固定テキスト（ASCII・日本語・絵文字を含む数百行）。
 
 /// 生成する行数。
 pub const SAMPLE_LINE_COUNT: usize = 600;
@@ -17,12 +17,7 @@ const PATTERNS: &[&str] = &[
 ];
 
 pub fn sample_lines() -> Vec<String> {
-    (0..SAMPLE_LINE_COUNT)
-        .map(|i| {
-            let pattern = PATTERNS[i % PATTERNS.len()];
-            format!("{:>4}  {pattern}", i + 1)
-        })
-        .collect()
+    (0..SAMPLE_LINE_COUNT).map(|i| PATTERNS[i % PATTERNS.len()].to_owned()).collect()
 }
 
 #[cfg(test)]

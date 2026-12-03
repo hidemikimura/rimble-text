@@ -1,30 +1,38 @@
 //! 自前描画のエディタビュー（NSView サブクラス）と NSTextInputClient の実装。
 //!
-//! 描画は layer-backed（CAMetalLayer）で、`setNeedsDisplay` → `updateLayer` の時だけ行う。
+//! ウィンドウの内容全体（タブバー・行番号・テキスト）をこの1枚で描く。
 //! IME のコールバックは `keyDown:` の中から再入するので、RefCell の借用は
-//! `handleEvent` を呼ぶ前に必ず解放すること。
+//! `handleEvent` やモーダルダイアログを呼ぶ前に必ず解放すること。
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::time::Instant;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, Sel};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{NSEvent, NSResponder, NSTextInputClient, NSView, NSViewLayerContentsRedrawPolicy};
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSNotFound, NSPoint, NSRange, NSRangePointer,
-    NSRect, NSSize, NSString,
+    NSArray, NSAttributedString, NSAttributedStringKey, NSNotFound, NSPoint, NSRange, NSRangePointer, NSRect, NSSize,
+    NSString,
 };
 use objc2_quartz_core::{CALayer, CAMetalLayer};
 
+use crate::commands;
+use crate::editor_mouse::Drag;
 use crate::editor_state::EditorState;
-use crate::scratch_buffer::Cursor;
+use crate::io_worker::IoWorker;
 use crate::startup::StartupClock;
 
 pub struct EditorIvars {
-    state: RefCell<EditorState>,
+    pub(crate) state: RefCell<EditorState>,
     metal_layer: OnceCell<Retained<CAMetalLayer>>,
     /// 描画を予約済みか（同じランループ周回内の複数の変更を1フレームにまとめる）。
     redraw_pending: Cell<bool>,
+    /// I/O スレッド（最初に使う時に起こす）。
+    pub(crate) io: OnceCell<IoWorker>,
+    pub(crate) drag: Cell<Option<Drag>>,
+    /// ウィンドウに最後に設定したタイトルと未保存の印（変わった時だけ設定し直す）。
+    window_title: RefCell<(String, bool)>,
 }
 
 define_class!(
@@ -49,6 +57,17 @@ define_class!(
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true
+        }
+
+        #[unsafe(method(isOpaque))]
+        fn is_opaque(&self) -> bool {
+            true
+        }
+
+        /// タブバー（タイトルバー領域）のクリックを AppKit のウィンドウ移動に取られないようにする。
+        #[unsafe(method(mouseDownCanMoveWindow))]
+        fn mouse_down_can_move_window(&self) -> bool {
+            false
         }
 
         #[unsafe(method(wantsUpdateLayer))]
@@ -92,6 +111,7 @@ define_class!(
 
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
+            self.ivars().state.borrow_mut().begin_input();
             // 借用を持たずに IME へ渡す（insertText: などが再入するため）。
             let handled = self.inputContext().is_some_and(|context| context.handleEvent(event));
             if !handled {
@@ -104,28 +124,105 @@ define_class!(
         fn scroll_wheel(&self, event: &NSEvent) {
             {
                 let mut state = self.ivars().state.borrow_mut();
-                let mut delta = event.scrollingDeltaY();
+                let (mut dx, mut dy) = (event.scrollingDeltaX(), event.scrollingDeltaY());
                 if !event.hasPreciseScrollingDeltas() {
-                    delta *= state.line_height();
+                    dx *= state.line_height();
+                    dy *= state.line_height();
                 }
-                state.scroll_by(-delta);
+                state.scroll_by(-dx, -dy);
             }
             self.after_change(false);
         }
 
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
-            if let Some(context) = self.inputContext() {
-                context.discardMarkedText();
-            }
-            let point = self.convertPoint_fromView(event.locationInWindow(), None);
-            {
-                let mut state = self.ivars().state.borrow_mut();
-                state.buffer.unmark_text();
-                let (line, byte) = state.display_position_at_point(point);
-                state.buffer.set_cursor(Cursor { line, byte });
-            }
-            self.after_change(false);
+            self.handle_mouse_down(event);
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, event: &NSEvent) {
+            self.handle_mouse_dragged(event);
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, _event: &NSEvent) {
+            self.ivars().drag.set(None);
+        }
+    }
+
+    /// メニューから（ファーストレスポンダ経由で）呼ばれるアクション。
+    impl EditorView {
+        #[unsafe(method(undo:))]
+        fn undo_action(&self, _sender: Option<&AnyObject>) {
+            self.undo_redo(true);
+        }
+
+        #[unsafe(method(redo:))]
+        fn redo_action(&self, _sender: Option<&AnyObject>) {
+            self.undo_redo(false);
+        }
+
+        #[unsafe(method(copy:))]
+        fn copy_action(&self, _sender: Option<&AnyObject>) {
+            self.copy_selection();
+        }
+
+        #[unsafe(method(cut:))]
+        fn cut_action(&self, _sender: Option<&AnyObject>) {
+            self.cut_selection();
+        }
+
+        #[unsafe(method(paste:))]
+        fn paste_action(&self, _sender: Option<&AnyObject>) {
+            self.paste_clipboard();
+        }
+
+        #[unsafe(method(selectAll:))]
+        fn select_all_action(&self, _sender: Option<&AnyObject>) {
+            self.run_command(commands::EditCommand::SelectAll);
+        }
+
+        #[unsafe(method(newDocument:))]
+        fn new_document_action(&self, _sender: Option<&AnyObject>) {
+            self.new_tab();
+        }
+
+        #[unsafe(method(openDocument:))]
+        fn open_document_action(&self, _sender: Option<&AnyObject>) {
+            self.open_with_panel();
+        }
+
+        #[unsafe(method(saveDocument:))]
+        fn save_document_action(&self, _sender: Option<&AnyObject>) {
+            self.save_active(false);
+        }
+
+        #[unsafe(method(saveDocumentAs:))]
+        fn save_document_as_action(&self, _sender: Option<&AnyObject>) {
+            self.save_active(true);
+        }
+
+        #[unsafe(method(closeTab:))]
+        fn close_tab_action(&self, _sender: Option<&AnyObject>) {
+            let index = self.ivars().state.borrow().workspace.active_index();
+            self.close_tab(index);
+        }
+
+        #[unsafe(method(selectNextTab:))]
+        fn select_next_tab_action(&self, _sender: Option<&AnyObject>) {
+            self.select_tab_relative(1);
+        }
+
+        #[unsafe(method(selectPreviousTab:))]
+        fn select_previous_tab_action(&self, _sender: Option<&AnyObject>) {
+            self.select_tab_relative(-1);
+        }
+
+        /// Cmd+1〜9。メニュー項目の tag が番号（9 は最後のタブ）。
+        #[unsafe(method(selectTabByNumber:))]
+        fn select_tab_by_number_action(&self, sender: Option<&AnyObject>) {
+            let tag = sender.and_then(|s| s.downcast_ref::<objc2_app_kit::NSMenuItem>()).map_or(1, |item| item.tag());
+            self.select_tab_number(usize::try_from(tag).unwrap_or(1));
         }
     }
 
@@ -134,14 +231,15 @@ define_class!(
         #[unsafe(method(insertText:replacementRange:))]
         fn insert_text(&self, string: &AnyObject, replacement: NSRange) {
             let text = string_from_input(string);
-            self.ivars().state.borrow_mut().buffer.insert_text(&text, range_option(replacement));
+            self.ivars().state.borrow_mut().insert_text(&text, range_option(replacement), Instant::now());
             self.after_change(true);
         }
 
         #[unsafe(method(doCommandBySelector:))]
         fn do_command_by_selector(&self, selector: Sel) {
-            if self.run_command(selector) {
-                self.after_change(true);
+            let name = selector.name().to_str().unwrap_or_default();
+            if let Some(command) = commands::from_selector(name) {
+                self.run_command(command);
             }
         }
 
@@ -149,25 +247,26 @@ define_class!(
         fn set_marked_text(&self, string: &AnyObject, selected: NSRange, replacement: NSRange) {
             let text = string_from_input(string);
             let selected = selected.location..selected.location + selected.length;
-            self.ivars().state.borrow_mut().buffer.set_marked_text(&text, selected, range_option(replacement));
+            let now = Instant::now();
+            self.ivars().state.borrow_mut().set_marked_text(&text, selected, range_option(replacement), now);
             self.after_change(true);
         }
 
         #[unsafe(method(unmarkText))]
         fn unmark_text(&self) {
-            self.ivars().state.borrow_mut().buffer.unmark_text();
+            self.ivars().state.borrow_mut().unmark_text(Instant::now());
             self.after_change(true);
         }
 
         #[unsafe(method(selectedRange))]
         fn selected_range(&self) -> NSRange {
-            let range = self.ivars().state.borrow().buffer.selected_range_utf16();
+            let range = self.ivars().state.borrow().selected_range_utf16();
             NSRange::new(range.start, range.end - range.start)
         }
 
         #[unsafe(method(markedRange))]
         fn marked_range(&self) -> NSRange {
-            match self.ivars().state.borrow().buffer.marked_range_utf16() {
+            match self.ivars().state.borrow().marked_range_utf16() {
                 Some(range) => NSRange::new(range.start, range.end - range.start),
                 None => NSRange::new(NSNotFound as usize, 0),
             }
@@ -175,17 +274,13 @@ define_class!(
 
         #[unsafe(method(hasMarkedText))]
         fn has_marked_text(&self) -> bool {
-            self.ivars().state.borrow().buffer.marked().is_some()
+            self.ivars().state.borrow().has_marked_text()
         }
 
         #[unsafe(method_id(attributedSubstringForProposedRange:actualRange:))]
         fn attributed_substring(&self, range: NSRange, actual: NSRangePointer) -> Option<Retained<NSAttributedString>> {
-            let (text, actual_range) = self
-                .ivars()
-                .state
-                .borrow()
-                .buffer
-                .substring_utf16(range.location..range.location.saturating_add(range.length));
+            let requested = range.location..range.location.saturating_add(range.length);
+            let (text, actual_range) = self.ivars().state.borrow().substring_utf16(requested);
             write_range(actual, actual_range.start, actual_range.end);
             Some(NSAttributedString::from_nsstring(&NSString::from_str(&text)))
         }
@@ -218,11 +313,14 @@ define_class!(
 );
 
 impl EditorView {
-    pub fn new(mtm: MainThreadMarker, frame: NSRect, startup: StartupClock) -> Retained<Self> {
+    pub fn new(mtm: objc2_foundation::MainThreadMarker, frame: NSRect, startup: StartupClock) -> Retained<Self> {
         let ivars = EditorIvars {
             state: RefCell::new(EditorState::new(startup)),
             metal_layer: OnceCell::new(),
             redraw_pending: Cell::new(false),
+            io: OnceCell::new(),
+            drag: Cell::new(None),
+            window_title: RefCell::new((String::new(), false)),
         };
         let this = Self::alloc(mtm).set_ivars(ivars);
         // SAFETY: NSView の指定イニシャライザ。
@@ -230,7 +328,6 @@ impl EditorView {
         this.setLayerContentsRedrawPolicy(NSViewLayerContentsRedrawPolicy::OnSetNeedsDisplay);
         this.setWantsLayer(true);
         this.ivars().state.borrow_mut().set_view_size(frame.size);
-        this.setNeedsDisplay(true);
         this
     }
 
@@ -243,7 +340,7 @@ impl EditorView {
     ///
     /// AppKit の `setNeedsDisplay` だけに頼らないのは、表示サイクルを待たずに描けば
     /// 入力から表示までが短くなり、ウィンドウが非アクティブな Space にあっても描けるため。
-    fn request_redraw(&self) {
+    pub(crate) fn request_redraw(&self) {
         if self.ivars().redraw_pending.replace(true) {
             return;
         }
@@ -273,33 +370,45 @@ impl EditorView {
         state.set_view_size(self.bounds().size);
     }
 
-    /// 状態が変わった後に呼ぶ。編集なら必要に応じてキャレットが見えるようスクロールする。
-    fn after_change(&self, reveal_cursor: bool) {
+    /// 状態が変わった後に呼ぶ。`reveal_cursor` ならキャレットが見えるようスクロールする。
+    pub(crate) fn after_change(&self, reveal_cursor: bool) {
         if reveal_cursor {
             self.ivars().state.borrow_mut().reveal_cursor();
         }
         if let Some(context) = self.inputContext() {
             context.invalidateCharacterCoordinates();
         }
+        self.sync_window_title();
         self.request_redraw();
     }
 
-    /// AppKit の標準コマンド（キーバインド経由）を実行する。対応していれば true。
-    fn run_command(&self, selector: Sel) -> bool {
-        let mut state = self.ivars().state.borrow_mut();
-        let buffer = &mut state.buffer;
-        match selector {
-            s if s == sel!(insertNewline:) => buffer.insert_text("\n", None),
-            s if s == sel!(insertTab:) => buffer.insert_text("    ", None),
-            s if s == sel!(deleteBackward:) => buffer.delete_backward(),
-            s if s == sel!(deleteForward:) => buffer.delete_forward(),
-            s if s == sel!(moveLeft:) => buffer.move_left(),
-            s if s == sel!(moveRight:) => buffer.move_right(),
-            s if s == sel!(moveUp:) => buffer.move_vertical(-1),
-            s if s == sel!(moveDown:) => buffer.move_vertical(1),
-            _ => return false,
+    /// ウィンドウのタイトル（Mission Control やウィンドウメニューに出る）と未保存の印を合わせる。
+    fn sync_window_title(&self) {
+        let (title, dirty) = {
+            let state = self.ivars().state.borrow();
+            let tab = state.workspace.active();
+            (tab.title(), tab.is_dirty())
+        };
+        let mut cached = self.ivars().window_title.borrow_mut();
+        if cached.0 == title && cached.1 == dirty {
+            return;
         }
-        true
+        if let Some(window) = self.window() {
+            window.setTitle(&NSString::from_str(&title));
+            window.setDocumentEdited(dirty);
+        }
+        *cached = (title, dirty);
+    }
+
+    pub(crate) fn run_command(&self, command: commands::EditCommand) {
+        let reveal = {
+            let mut state = self.ivars().state.borrow_mut();
+            if state.editable_tab().is_none() {
+                return;
+            }
+            state.apply(command, Instant::now())
+        };
+        self.after_change(reveal);
     }
 }
 

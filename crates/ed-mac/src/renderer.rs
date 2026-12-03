@@ -131,11 +131,11 @@ impl Renderer {
         command_buffer.presentDrawable(ProtocolObject::from_ref(&*drawable));
         command_buffer.commit();
         #[cfg(debug_assertions)]
-        if let Some(path) = self.dump_to.take() {
+        if let Some(path) = &self.dump_to {
+            // 毎フレーム上書きする（ファイルの読み込み後など、最初以外のフレームも確かめられる）。
             command_buffer.waitUntilCompleted();
-            match crate::frame_dump::write_texture(&drawable.texture(), &path) {
-                Ok(()) => eprintln!("[debug] frame written to {}", path.display()),
-                Err(e) => eprintln!("[debug] failed to write frame to {}: {e}", path.display()),
+            if let Err(e) = crate::frame_dump::write_texture(&drawable.texture(), path) {
+                eprintln!("[debug] failed to write frame to {}: {e}", path.display());
             }
         }
         self.last_command_buffer = Some(command_buffer);

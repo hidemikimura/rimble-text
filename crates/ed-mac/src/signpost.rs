@@ -6,8 +6,8 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::OnceLock;
 
-/// os_log のサブシステム名（アプリ名確定までの仮の値）。
-const SUBSYSTEM: &CStr = c"app.rimble.text";
+/// os_log のサブシステム名（= バンドルID）。
+const SUBSYSTEM: &CStr = c"io.rimble-text";
 /// Instruments の「Points of Interest」に表示されるカテゴリ。
 const CATEGORY: &CStr = c"PointsOfInterest";
 const EMPTY_FORMAT: &CStr = c"";
