@@ -89,7 +89,7 @@ pub fn status_bar(p: &mut Painter<'_>, tab: &Tab) -> Result<(), AtlasError> {
     let text_top = top + (STATUS_BAR_HEIGHT - p.shaper.line_height) / 2.0;
     let slots = status_bar::layout(document.lossy, p.geometry.width);
     // 左端: カーソル位置または選択している文字数。右の項目に重ならない幅で切る。
-    let label = status_bar::selection_label(document.buffer.text(), &tab.view.selections);
+    let label = status_bar::left_label(document, &tab.view.selections);
     let layout = p.shaper.layout(&label);
     let room = slots.last().map_or(p.geometry.width, |s| s.x) - STATUS_LEFT;
     p.glyphs(&layout, STATUS_LEFT, text_top, INACTIVE_TITLE_COLOR, room.max(0.0))?;

@@ -17,6 +17,7 @@ mod glyph_atlas;
 mod gpu;
 mod ime;
 mod io_worker;
+mod long_line;
 mod menu;
 mod metrics;
 mod motion;

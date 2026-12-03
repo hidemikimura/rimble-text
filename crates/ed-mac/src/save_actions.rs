@@ -28,7 +28,7 @@ pub struct SaveOutcome {
 fn position_of(text: &Text, offset: usize) -> (usize, usize) {
     let line = text.line_of_offset(offset);
     let start = text.line_start(line);
-    let column = text.slice_to_string(start..offset.max(start)).chars().count();
+    let column = text.char_count(start..offset.max(start));
     (line + 1, column + 1)
 }
 

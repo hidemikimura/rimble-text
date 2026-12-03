@@ -12,6 +12,9 @@ impl LineMetrics for Mono {
         let n = (x / 10.0).round() as usize;
         line.char_indices().nth(n).map_or(line.len(), |(i, _)| i)
     }
+    fn char_widths(&self) -> crate::long_line::CharWidths {
+        crate::long_line::CharWidths { half: 10.0, wide: 10.0 }
+    }
     fn next_grapheme(&self, s: &str, byte: usize) -> usize {
         byte + s[byte..].chars().next().map_or(0, char::len_utf8)
     }
@@ -76,4 +79,20 @@ fn word_and_line_motions() {
     assert_eq!(run(&t, 3, Motion::LineEnd).head, 9);
     assert_eq!(run(&t, 3, Motion::DocEnd).head, t.len());
     assert_eq!(select_all(&t).primary().range(), 0..t.len());
+}
+
+#[test]
+fn motions_on_a_long_line_read_only_nearby_chunks_and_keep_the_column() {
+    use crate::long_line::{CHUNK_BYTES, LONG_LINE_BYTES};
+    let long = format!("  {}", "ab ".repeat(LONG_LINE_BYTES / 3 + 10));
+    let t = text(&format!("{long}\n{long}"));
+    let second = long.len() + 1;
+    let far = 3 * CHUNK_BYTES + 7;
+    assert_eq!(run(&t, far, Motion::Down).head, second + far);
+    assert_eq!(run(&t, second + far, Motion::Up).head, far);
+    let at = 2 + 3 * 5000 + 1;
+    assert_eq!(run(&t, at, Motion::WordRight).head, at + 1);
+    assert_eq!(run(&t, at, Motion::WordLeft).head, at - 1);
+    assert_eq!(run(&t, at, Motion::LineStart).head, 2);
+    assert_eq!(run(&t, 2, Motion::LineStart).head, 0);
 }

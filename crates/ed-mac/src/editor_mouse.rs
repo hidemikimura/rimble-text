@@ -8,6 +8,7 @@ use objc2_app_kit::{NSEvent, NSEventModifierFlags};
 use objc2_foundation::NSPoint;
 
 use crate::editor_view::EditorView;
+use crate::long_line;
 use crate::tab_bar::{self, TAB_BAR_HEIGHT, TabHit};
 
 /// ドラッグ中の対象。
@@ -132,11 +133,13 @@ impl EditorView {
 /// ダブルクリックで選ぶ単語の範囲。単語の外なら空の範囲。
 fn word_range(text: &Text, offset: usize) -> std::ops::Range<usize> {
     let line = text.line_range(text.line_of_offset(offset));
-    let content = text.slice_to_string(line.clone());
-    let column = (offset - line.start).min(content.len());
+    // 長大行でも行全体は読まず、クリック位置の前後だけを見る。
+    let window = long_line::window(text, &line, offset, offset);
+    let content = text.slice_to_string(window.clone());
+    let column = (offset - window.start).min(content.len());
     let end = next_word_end(&content, column);
     let start = prev_word_start(&content, end);
-    if start <= column { line.start + start..line.start + end } else { offset..offset }
+    if start <= column { window.start + start..window.start + end } else { offset..offset }
 }
 
 /// トリプルクリックで選ぶ行（改行を含む）。

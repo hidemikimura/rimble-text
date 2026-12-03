@@ -129,7 +129,7 @@ pub fn run(startup: StartupClock) {
     window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     app.activate();
     #[cfg(debug_assertions)]
-    crate::frame_dump::schedule_debug_quit();
+    crate::frame_dump::schedule_debug_actions();
     drop(_launch);
     app.run();
 }

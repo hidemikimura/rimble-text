@@ -7,7 +7,7 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::piece::{AddBuffer, ByteSource, PieceOrigin, PieceRef, Source, split_into_pieces};
+use crate::piece::{AddBuffer, ByteSource, Piece, PieceOrigin, PieceRef, Source, split_into_pieces};
 use crate::summary::TextSummary;
 use crate::tree::{self, Node, NodeKind};
 
@@ -43,6 +43,15 @@ impl Text {
         Self { root: tree::build(split_into_pieces(&source, range)) }
     }
 
+    /// 集計済みの区間列（元ファイル内の連続した区間を先頭から順に）から作る。O(区間数)。
+    /// ed-io が `pread` で並列に集計した結果を使い、ここではファイルの中身に触れない（mmap のページを常駐させない）。
+    /// 各区間の集計値は `TextSummary::of` の結果と一致すること。
+    pub fn from_indexed(source: Arc<dyn ByteSource>, pieces: Vec<(Range<usize>, TextSummary)>) -> Self {
+        let source = Source::Original(source);
+        let pieces = pieces.into_iter().map(|(range, summary)| Piece::with_summary(source.clone(), range, summary));
+        Self { root: tree::build(pieces.collect()) }
+    }
+
     /// 追記バッファの専用セグメント（通し位置 `base` から）全体を内容とするテキスト。
     /// 改行コードの変換など、ワーカーで全文を作り直す時に使う（O(n) なのでメインスレッドで呼ばない）。
     pub fn from_added(segment: Arc<[u8]>, base: u64) -> Self {
@@ -52,9 +61,16 @@ impl Text {
     }
 
     /// 永続化用のピース列（ジャーナルのチェックポイント）。O(ピース数)。
+    /// 同じソースの連続した区間はまとめる（10GB のファイルでも、編集箇所が少なければ数百バイトで済む）。
     pub fn piece_refs(&self) -> Vec<PieceRef> {
-        let mut refs = Vec::new();
-        tree::for_each_piece(&self.root, &mut |piece| refs.push(piece.to_ref()));
+        let mut refs: Vec<PieceRef> = Vec::new();
+        tree::for_each_piece(&self.root, &mut |piece| {
+            let next = piece.to_ref();
+            match refs.last_mut() {
+                Some(last) if last.origin == next.origin && last.start + last.len == next.start => last.len += next.len,
+                _ => refs.push(next),
+            }
+        });
         refs
     }
 
@@ -69,12 +85,29 @@ impl Text {
                 PieceOrigin::Original => original.as_ref()?,
                 PieceOrigin::Added => &added,
             };
-            let start = usize::try_from(r.start).ok()?;
-            let end = start.checked_add(usize::try_from(r.len).ok()?)?;
-            if end > source.bytes().len() {
-                return None;
+            let range = ref_range(r).filter(|range| range.end <= source.bytes().len())?;
+            pieces.extend(split_into_pieces(source, range));
+        }
+        Some(Self { root: tree::build(pieces) })
+    }
+
+    /// `from_piece_refs` と同じだが、元ファイルの区間は `indexed`（同じ元ファイルを集計済みのテキスト。
+    /// `Text::from_indexed` など）のピースを使い回し、区間の端のピースだけを数え直す。
+    /// 大きなファイルの復元で、元ファイルを mmap で読み通さないために使う。
+    pub fn from_piece_refs_indexed(refs: &[PieceRef], indexed: &Text, added: Arc<[u8]>) -> Option<Text> {
+        let mut originals = Vec::new();
+        tree::for_each_piece(&indexed.root, &mut |piece| originals.push(piece.clone()));
+        let added = Source::Added { segment: added, base: 0 };
+        let mut pieces = Vec::with_capacity(refs.len());
+        for r in refs {
+            let range = ref_range(r)?;
+            match r.origin {
+                PieceOrigin::Original => pieces.extend(original_pieces(&originals, range)?),
+                PieceOrigin::Added if range.end <= added.bytes().len() => {
+                    pieces.extend(split_into_pieces(&added, range));
+                }
+                PieceOrigin::Added => return None,
             }
-            pieces.extend(split_into_pieces(source, start..end));
         }
         Some(Self { root: tree::build(pieces) })
     }
@@ -136,6 +169,34 @@ impl Text {
         if range.start < end {
             tree::for_each_chunk(&self.root, range.start..end, &mut visit);
         }
+    }
+
+    /// `range` の内容を順に渡す（保存・変換など全体を読む処理用）。元ファイルの部分は `ByteSource::read_range`
+    /// で読み、ファイル内で連続するピースは `READ_COALESCE` までまとめて1回で読む（mmap を常駐させない）。
+    pub fn read_chunks(&self, range: Range<usize>, visit: &mut dyn FnMut(&[u8])) {
+        let end = range.end.min(self.len());
+        if range.start >= end {
+            return;
+        }
+        let mut pending: Option<(Arc<dyn ByteSource>, Range<usize>)> = None;
+        tree::for_each_piece_in(&self.root, range.start..end, &mut |piece, sub| {
+            let Some((source, file_range)) = piece.original_range(sub.clone()) else {
+                flush_read(&mut pending, visit);
+                visit(&piece.bytes()[sub]);
+                return;
+            };
+            if let Some((current, run)) = &mut pending
+                && Arc::ptr_eq(current, source)
+                && run.end == file_range.start
+                && run.len() + file_range.len() <= READ_COALESCE
+            {
+                run.end = file_range.end;
+                return;
+            }
+            flush_read(&mut pending, visit);
+            pending = Some((Arc::clone(source), file_range));
+        });
+        flush_read(&mut pending, visit);
     }
 
     pub fn slice_to_string(&self, range: Range<usize>) -> String {
@@ -200,6 +261,13 @@ impl Text {
         end.saturating_sub(self.prefix_summary(range.start.min(range.end)).chars)
     }
 
+    /// `range` の（文字数, UTF-8 で3バイト以上の文字の数）。O(log n)。
+    /// 長大行の横位置を、行頭から読まずに見積もるために使う（3バイト以上の文字を全角とみなす）。
+    pub fn char_counts(&self, range: Range<usize>) -> (usize, usize) {
+        let (start, end) = (self.prefix_summary(range.start.min(range.end)), self.prefix_summary(range.end));
+        (end.chars.saturating_sub(start.chars), end.wide_chars.saturating_sub(start.wide_chars))
+    }
+
     pub fn offset_to_utf16(&self, offset: usize) -> usize {
         self.prefix_summary(offset).utf16
     }
@@ -262,6 +330,39 @@ fn utf8_len(first: u8) -> usize {
         0xC0.. => 2,
         _ => 1,
     }
+}
+
+/// `read_chunks` で、元ファイルの連続した区間をまとめて読む上限。
+const READ_COALESCE: usize = 1024 * 1024;
+
+fn flush_read(pending: &mut Option<(Arc<dyn ByteSource>, Range<usize>)>, visit: &mut dyn FnMut(&[u8])) {
+    if let Some((source, range)) = pending.take() {
+        source.read_range(range, visit);
+    }
+}
+
+fn ref_range(r: &PieceRef) -> Option<Range<usize>> {
+    let start = usize::try_from(r.start).ok()?;
+    Some(start..start.checked_add(usize::try_from(r.len).ok()?)?)
+}
+
+/// 集計済みの元ファイルのピース列（ファイル内の位置の順）から、ファイル内の区間 `range` を覆うピースを切り出す。
+/// 覆いきれなければ `None`。
+fn original_pieces(indexed: &[Piece], range: Range<usize>) -> Option<Vec<Piece>> {
+    let file_range = |piece: &Piece| piece.original_range(0..piece.len()).map_or(0..0, |(_, r)| r);
+    let first = indexed.partition_point(|piece| file_range(piece).end <= range.start);
+    let mut out = Vec::new();
+    let mut covered = range.start;
+    for piece in &indexed[first..] {
+        let file = file_range(piece);
+        if covered == range.end || file.start > covered {
+            break;
+        }
+        let end = range.end.min(file.end);
+        out.push(piece.slice(covered - file.start..end - file.start));
+        covered = end;
+    }
+    (covered == range.end).then_some(out)
 }
 
 fn prefix_summary(node: &Node, offset: usize) -> TextSummary {

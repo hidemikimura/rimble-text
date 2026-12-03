@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use ed_core::{Edit, EditKind, LineEnding, Selection, Selections, Text};
 
+use crate::long_line;
 use crate::motion::{LineMetrics, Motion, MoveContext};
 use crate::workspace::Tab;
 
@@ -47,8 +48,10 @@ pub fn paste(tab: &mut Tab, text: &str, now: Instant) {
 pub fn insert_newline(tab: &mut Tab, now: Instant) {
     let ending = tab.document.buffer.line_ending.as_str();
     tab.view.selections = tab.document.buffer.edit(&tab.view.selections, EditKind::Other, now, |text, sel| {
-        let line_start = text.line_start(text.line_of_offset(sel.range().start));
-        let before = text.slice_to_string(line_start..sel.range().start);
+        let line = text.line_range(text.line_of_offset(sel.range().start));
+        // インデントは行頭だけを見れば足りる（長大行で行全体を読まない）。
+        let head = sel.range().start.min(long_line::window(text, &line, line.start, line.start).end);
+        let before = text.slice_to_string(line.start..head);
         let indent: String = before.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
         Edit { range: sel.range(), text: format!("{ending}{indent}") }
     });

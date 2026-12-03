@@ -13,8 +13,9 @@ use std::sync::Arc;
 
 use ed_core::{LineEnding, Text, convert_line_endings};
 use ed_io::{
-    BufferRecord, Encoding, Fingerprint, IoError, OpenedFile, RestoredBuffer, SaveFormat, SessionData, SessionDir,
-    append_add, append_checkpoint, open_text, read_session, restore_buffer, save_text, write_session,
+    BufferRecord, Encoding, Fingerprint, IoError, OpenObserver, OpenedFile, Preview, RestoredBuffer, SaveFormat,
+    SessionData, SessionDir, append_add, append_checkpoint, open_text_observed, read_session, restore_buffer,
+    save_text, write_session,
 };
 
 use crate::session::BufferFlush;
@@ -84,6 +85,17 @@ pub struct SessionLoad {
 
 pub enum IoResponse {
     /// `clone_bytes` は開いた後のクローンの合計サイズ（容量の上限の判定用）。
+    /// 大きなファイルの先頭（集計が終わる前に読み取り専用で表示する）。
+    Preview {
+        tab: TabId,
+        preview: Preview,
+    },
+    /// 読み込み（集計・変換）の進み具合。
+    Progress {
+        tab: TabId,
+        done: u64,
+        total: u64,
+    },
     Opened {
         tab: TabId,
         result: Result<OpenedFile, IoError>,
@@ -145,6 +157,28 @@ fn session_dir() -> SessionDir {
     std::env::var_os(SESSION_DIR_ENV).map_or_else(SessionDir::default_location, SessionDir::at)
 }
 
+/// 開いている途中の知らせを、そのままメインスレッドへ送る。
+struct Observer {
+    tab: TabId,
+    deliver: fn(IoResponse),
+}
+
+impl OpenObserver for Observer {
+    fn preview(&mut self, preview: Preview) {
+        // 「open file」区間の中の、先頭を表示できるようになった時点（残りは行の集計）。
+        signpost::event(c"open preview ready");
+        post(self.deliver, IoResponse::Preview { tab: self.tab, preview });
+    }
+
+    fn progress(&mut self, done: u64, total: u64) {
+        post(self.deliver, IoResponse::Progress { tab: self.tab, done, total });
+    }
+}
+
+fn post(deliver: fn(IoResponse), response: IoResponse) {
+    DispatchQueue::main().exec_async(move || deliver(response));
+}
+
 struct Worker {
     dir: SessionDir,
     /// 書き出しに失敗したバッファ（追記ファイルの通し位置が崩れたかもしれないので、以後は書かない）。
@@ -170,7 +204,8 @@ impl Worker {
             }
             IoRequest::Open { tab, path, buffer_id, encoding, keep_view } => {
                 let _span = signpost::interval(c"open file");
-                let result = open_text(&path, &self.dir.clone_path(&buffer_id), encoding);
+                let mut observer = Observer { tab, deliver: self.deliver };
+                let result = open_text_observed(&path, &self.dir.clone_path(&buffer_id), encoding, &mut observer);
                 Some(IoResponse::Opened { tab, result, clone_bytes: self.dir.clone_bytes(), keep_view })
             }
             IoRequest::Restore { tab, record } => {

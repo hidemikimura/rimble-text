@@ -227,8 +227,32 @@ impl EditorView {
                     encoding: opened.encoding,
                     lossy: opened.lossy,
                 });
-                self.finish_load(tab, loaded, keep_view);
+                // 先頭を先に表示していたら、その間に動かした選択範囲とスクロールを保つ。
+                let previewed = self
+                    .ivars()
+                    .state
+                    .borrow_mut()
+                    .workspace
+                    .tab_mut(tab)
+                    .is_some_and(|t| t.document.progress.is_some_and(|p| p.preview));
+                self.finish_load(tab, loaded, keep_view || previewed);
+                #[cfg(debug_assertions)]
+                if !keep_view {
+                    self.type_debug_text(tab);
+                }
                 self.enforce_clone_cap(clone_bytes, tab);
+            }
+            IoResponse::Preview { tab, preview } => {
+                {
+                    let workspace = &mut self.ivars().state.borrow_mut().workspace;
+                    workspace.show_preview(tab, preview.text, preview.has_bom, preview.encoding);
+                }
+                self.after_change(false);
+            }
+            IoResponse::Progress { tab, done, total } => {
+                self.ivars().state.borrow_mut().workspace.set_progress(tab, done, total);
+                // 進み具合は表示だけ（セッションの書き出しは予約しない）。
+                self.request_redraw();
             }
             IoResponse::Restored { tab, result, clone_bytes } => {
                 self.finish_restore(tab, result);
@@ -258,11 +282,18 @@ impl EditorView {
         {
             let mut state = self.ivars().state.borrow_mut();
             state.workspace.finish_loading(tab, loaded, keep_view);
-            #[cfg(debug_assertions)]
-            if let (false, Some(tab)) = (keep_view, state.workspace.tab_mut(tab)) {
-                crate::frame_dump::type_debug_text(tab);
-            }
         }
         self.after_change(false);
+    }
+
+    /// 開いたファイルに `RIMBLE_DEBUG_TYPE` の文字列を入力する（先頭を先に表示したタブも、読み終えてから）。
+    #[cfg(debug_assertions)]
+    fn type_debug_text(&self, tab: TabId) {
+        {
+            let mut state = self.ivars().state.borrow_mut();
+            let Some(tab) = state.workspace.tab_mut(tab) else { return };
+            crate::frame_dump::type_debug_text(tab);
+        }
+        self.after_change(true);
     }
 }

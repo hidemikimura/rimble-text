@@ -22,6 +22,12 @@ const SEGMENT_LIMIT: usize = 16 * 1024;
 /// 元ファイルの内容。ed-io が mmap などで実装する。
 pub trait ByteSource: Send + Sync + 'static {
     fn bytes(&self) -> &[u8];
+
+    /// `range` の内容を順に `visit` へ渡す（全体を読む処理用）。既定は `bytes()` の区間をそのまま渡す。
+    /// mmap したファイルは、ページを常駐させないよう `pread` で読んで渡す（ed-io）。
+    fn read_range(&self, range: Range<usize>, visit: &mut dyn FnMut(&[u8])) {
+        visit(&self.bytes()[range]);
+    }
 }
 
 impl ByteSource for Vec<u8> {
@@ -96,6 +102,12 @@ impl Piece {
         Self { source, range, summary }
     }
 
+    /// 集計済みのピース（ワーカーが並列に集計した結果）。`summary` は区間の内容の集計値と一致すること。
+    pub(crate) fn with_summary(source: Source, range: Range<usize>, summary: TextSummary) -> Self {
+        debug_assert_eq!(summary.bytes, range.len());
+        Self { source, range, summary }
+    }
+
     pub fn bytes(&self) -> &[u8] {
         &self.source.bytes()[self.range.clone()]
     }
@@ -115,6 +127,14 @@ impl Piece {
         }
         let start = self.range.start + range.start;
         Piece::new(self.source.clone(), start..start + range.len())
+    }
+
+    /// 元ファイルを参照するピースなら、そのソースとファイル内の区間（`sub` はピース内の相対位置）。
+    pub(crate) fn original_range(&self, sub: Range<usize>) -> Option<(&Arc<dyn ByteSource>, Range<usize>)> {
+        match &self.source {
+            Source::Original(source) => Some((source, self.range.start + sub.start..self.range.start + sub.end)),
+            Source::Added { .. } => None,
+        }
     }
 
     pub fn to_ref(&self) -> PieceRef {

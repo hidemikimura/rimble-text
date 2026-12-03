@@ -2,6 +2,7 @@
 
 use objc2_core_foundation::CFString;
 
+use crate::long_line::CharWidths;
 use crate::motion::LineMetrics;
 use crate::text_layout::Shaper;
 use crate::utf16::{byte_to_utf16, len_utf16, utf16_to_byte};
@@ -26,6 +27,10 @@ impl LineMetrics for CoreTextMetrics<'_> {
         }
         let range = composed_range(s, index);
         utf16_to_byte(s, range.end).max(byte + 1).min(s.len())
+    }
+
+    fn char_widths(&self) -> CharWidths {
+        self.shaper.char_widths()
     }
 
     fn prev_grapheme(&self, s: &str, byte: usize) -> usize {

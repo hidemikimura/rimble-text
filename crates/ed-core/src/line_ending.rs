@@ -47,7 +47,7 @@ pub fn convert_line_endings(text: &Text, ending: LineEnding) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len() + text.line_count() * target.len());
     // チャンクの境界で CR と LF が分かれていても1つの改行として扱う。
     let mut after_cr = false;
-    text.for_each_chunk(0..text.len(), |chunk| {
+    text.read_chunks(0..text.len(), &mut |chunk| {
         for &byte in chunk {
             match byte {
                 b'\n' if after_cr => after_cr = false,

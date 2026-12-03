@@ -247,6 +247,41 @@ pub fn for_each_chunk<'a>(node: &'a Node, range: Range<usize>, visit: &mut impl 
 }
 
 /// 葉のピースを先頭から順に訪問する。
+/// `range` にかかるピースを順に、ピース内の相対区間と一緒に渡す。
+pub fn for_each_piece_in(node: &Node, range: Range<usize>, visit: &mut impl FnMut(&Piece, Range<usize>)) {
+    let mut offset = 0;
+    match &node.kind {
+        NodeKind::Leaf(pieces) => {
+            for piece in pieces {
+                let piece_range = offset..offset + piece.len();
+                offset = piece_range.end;
+                let start = range.start.max(piece_range.start);
+                let end = range.end.min(piece_range.end);
+                if start < end {
+                    visit(piece, start - piece_range.start..end - piece_range.start);
+                }
+                if offset >= range.end {
+                    return;
+                }
+            }
+        }
+        NodeKind::Internal(children) => {
+            for child in children {
+                let child_range = offset..offset + child.len();
+                offset = child_range.end;
+                if child_range.end > range.start && child_range.start < range.end {
+                    let start = range.start.max(child_range.start) - child_range.start;
+                    let end = range.end.min(child_range.end) - child_range.start;
+                    for_each_piece_in(child, start..end, visit);
+                }
+                if offset >= range.end {
+                    return;
+                }
+            }
+        }
+    }
+}
+
 pub fn for_each_piece(node: &Node, visit: &mut impl FnMut(&Piece)) {
     match &node.kind {
         NodeKind::Leaf(pieces) => pieces.iter().for_each(&mut *visit),

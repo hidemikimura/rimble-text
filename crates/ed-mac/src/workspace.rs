@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ed_core::{Buffer, Selection, Selections};
+use ed_core::{AddBuffer, Buffer, Selection, Selections, Text};
 use ed_io::{BufferRecord, Encoding, Fingerprint, SessionData, TabRecord, UTF_8};
 
 use crate::ime::MarkedText;
@@ -32,11 +32,27 @@ pub struct Document {
     pub encoding: &'static Encoding,
     /// 読み込み時に不正なバイト列を U+FFFD に置き換えた（上書き保存の前に警告する）。
     pub lossy: bool,
+    /// 読み込み中の進み具合（大きなファイルの集計・変換。ステータスバーに出す）。
+    pub progress: Option<LoadProgress>,
     /// セッションから戻すタブで、まだ中身を読んでいない（選択された時に I/O スレッドで復元する）。
     /// 読み終わるまで残し、その間の session.json にはこの記録を書く（復元中の終了で編集を失わないように）。
     pub pending_restore: Option<BufferRecord>,
     /// `pending_restore` の復元を I/O スレッドへ依頼済み（失敗した時も、再起動まで依頼し直さない）。
     pub restore_requested: bool,
+}
+
+/// 読み込みの進み具合。`preview` なら先頭だけを読み取り専用で表示している。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LoadProgress {
+    pub done: u64,
+    pub total: u64,
+    pub preview: bool,
+}
+
+impl LoadProgress {
+    pub fn percent(&self) -> u64 {
+        (self.done.min(self.total) * 100).checked_div(self.total).unwrap_or(0)
+    }
 }
 
 /// 未保存復元のための状態（セッションのバッファ ID と、ジャーナルへの書き出し状況）。
@@ -208,6 +224,7 @@ impl Workspace {
         let Loaded { buffer, fingerprint, disk_fingerprint, cloned, encoding, lossy } = loaded;
         tab.document.encoding = encoding;
         tab.document.lossy = lossy;
+        tab.document.progress = None;
         tab.document.pending_restore = None;
         tab.document.restore_requested = false;
         let flushed_version = (keep_view && buffer.is_dirty()).then(|| buffer.version());
@@ -228,6 +245,25 @@ impl Workspace {
             Selections::caret(0)
         };
         tab.view.viewport = tab.view.viewport.scrolled_by(0.0, text.line_count());
+    }
+
+    /// 大きなファイルの先頭を、集計が終わるまで読み取り専用で表示する（読み込み中のまま）。
+    /// 先頭は最後に読み込む文書の先頭と同じなので、読み込みの完了時に今の選択範囲とスクロールを保てる。
+    pub fn show_preview(&mut self, id: TabId, text: Text, has_bom: bool, encoding: &'static Encoding) {
+        let Some(tab) = self.tab_mut(id).filter(|t| t.document.loading) else { return };
+        let mut buffer = Buffer::new(text, AddBuffer::new());
+        buffer.has_bom = has_bom;
+        tab.document.buffer = buffer;
+        tab.document.encoding = encoding;
+        tab.document.progress = Some(LoadProgress { done: 0, total: 0, preview: true });
+        tab.view.selections = Selections::caret(0);
+    }
+
+    /// 読み込みの進み具合を更新する。読み込み中のタブだけ。
+    pub fn set_progress(&mut self, id: TabId, done: u64, total: u64) {
+        let Some(tab) = self.tab_mut(id).filter(|t| t.document.loading) else { return };
+        let preview = tab.document.progress.is_some_and(|p| p.preview);
+        tab.document.progress = Some(LoadProgress { done, total, preview });
     }
 
     /// 文字コードを指定して開き直すため、タブを読み込み中に戻す（読み終わるまで古い内容を表示し、編集は受け付けない）。
@@ -328,6 +364,7 @@ impl Workspace {
                 persist: Persist { id: new_buffer_id(), ..Persist::default() },
                 encoding: UTF_8,
                 lossy: false,
+                progress: None,
                 pending_restore: None,
                 restore_requested: false,
             },
@@ -497,5 +534,27 @@ mod tests {
         assert_eq!(tab.document.persist.id, new);
         assert_eq!(tab.document.encoding, sjis);
         assert_eq!(tab.view.selections.primary(), Selection::caret(3), "the caret clamps into the reopened text");
+    }
+
+    #[test]
+    fn a_preview_is_read_only_until_loading_finishes_and_keeps_the_view() {
+        let mut ws = ws();
+        let (id, _) = ws.open_path(PathBuf::from("/big"));
+        let mut add = AddBuffer::new();
+        ws.show_preview(id, Text::from_str("head\nline\n", &mut add), false, UTF_8);
+        ws.set_progress(id, 50, 200);
+        let tab = ws.active();
+        assert!(tab.document.loading, "still loading, so not editable");
+        assert_eq!(tab.document.progress, Some(LoadProgress { done: 50, total: 200, preview: true }));
+        assert_eq!(tab.document.progress.map(|p| p.percent()), Some(25));
+        assert_eq!(tab.document.buffer.text().line_count(), 3);
+        ws.active_mut().view.selections = Selections::caret(5);
+        let mut add = AddBuffer::new();
+        ws.finish_loading(id, loaded(Buffer::new(Text::from_str("head\nline\nmore\n", &mut add), add)), true);
+        let tab = ws.active();
+        assert_eq!((tab.document.loading, tab.document.progress), (false, None));
+        assert_eq!(tab.view.selections.primary(), Selection::caret(5));
+        ws.set_progress(id, 1, 2);
+        assert_eq!(ws.active().document.progress, None, "ignored once loaded");
     }
 }

@@ -16,6 +16,7 @@ use objc2_core_text::{
     CTParagraphStyleSpecifier, CTRun, kCTFontAttributeName, kCTParagraphStyleAttributeName,
 };
 
+use crate::long_line::CharWidths;
 use crate::utf16::byte_to_utf16;
 
 /// エディタのフォントサイズ（ポイント）。
@@ -74,6 +75,10 @@ pub struct Shaper {
     pub line_height: f64,
     /// 行上端からベースラインまでの距離（ポイント）。
     pub baseline: f64,
+    /// 半角1文字の幅（ポイント）。行番号の溝の幅と、長大行の塊の横位置の概算に使う。
+    pub cell_width: f64,
+    /// 全角1文字（CJK のフォールバックフォント）の幅（ポイント）。
+    pub wide_width: f64,
 }
 
 impl Shaper {
@@ -94,15 +99,24 @@ impl Shaper {
             cache: HashMap::new(),
             line_height,
             baseline: ((line_height - natural_height) / 2.0 + ascent).round(),
+            cell_width: 0.0,
+            wide_width: 0.0,
         };
         shaper.font_id(&font);
         // タブ幅は空白 TAB_WIDTH 文字分にする（CoreText の既定は 28pt 間隔）。
         let interval = shaper.shape(&" ".repeat(TAB_WIDTH)).x_for_byte(TAB_WIDTH);
+        shaper.cell_width = interval / TAB_WIDTH as f64;
+        shaper.wide_width = shaper.shape("あ").x_for_byte("あ".len());
         let style = tab_paragraph_style(interval);
         // SAFETY: 両キーとも CoreText が提供する静的な CFString。
         let keys: [&CFString; 2] = unsafe { [kCTFontAttributeName, kCTParagraphStyleAttributeName] };
         shaper.attributes = CFDictionary::from_slices(&keys, &[font.as_ref(), style.as_ref()]);
         shaper
+    }
+
+    /// 長大行の塊の横位置の見積もりに使う幅。
+    pub fn char_widths(&self) -> CharWidths {
+        CharWidths { half: self.cell_width, wide: self.wide_width }
     }
 
     pub fn font(&self, id: FontId) -> &FontEntry {

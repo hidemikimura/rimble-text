@@ -5,6 +5,8 @@
 
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
+use std::ops::Range;
+use std::os::unix::fs::FileExt;
 use std::path::Path;
 
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
@@ -16,7 +18,7 @@ use encoding_rs::{
 pub use encoding_rs::{Encoding, UTF_8};
 
 /// 判定に使う先頭の長さ。chardetng はこれで十分な精度が出る（全体を読むと大容量ファイルで遅い）。
-const DETECT_PREFIX: usize = 1024 * 1024;
+pub(crate) const DETECT_PREFIX: usize = 1024 * 1024;
 const CONVERT_BUFFER: usize = 1024 * 1024;
 /// 「置換して保存」で、表現できない文字の代わりに書く文字。
 const REPLACEMENT: &str = "?";
@@ -57,40 +59,48 @@ pub(crate) fn is_utf8(encoding: &'static Encoding) -> bool {
     encoding == UTF_8
 }
 
-pub(crate) fn is_valid_utf8(bytes: &[u8]) -> bool {
-    simdutf8::basic::from_utf8(bytes).is_ok()
-}
-
-/// 判定結果。`bom_len` は先頭の BOM の長さ、`valid_utf8` は UTF-8 として検証済みか。
+/// 判定結果。`bom_len` は先頭の BOM の長さ。`check_utf8` なら UTF-8 として読めそうなので、
+/// 全体を集計する時に UTF-8 として正しいかを確かめる（正しくなければ `fallback_for_broken_utf8` で読み直す）。
 pub(crate) struct Detected {
     pub encoding: &'static Encoding,
     pub bom_len: usize,
-    pub valid_utf8: bool,
+    pub check_utf8: bool,
 }
 
-/// BOM → UTF-8 として妥当か → chardetng の推定、の順に判定する。`forced` があればそれを使う（BOM だけ確かめる）。
-pub(crate) fn detect(bytes: &[u8], forced: Option<&'static Encoding>) -> Detected {
-    let bom = Encoding::for_bom(bytes);
+/// BOM → 先頭が UTF-8 として妥当か → chardetng の推定、の順に判定する。`forced` があればそれを使う（BOM だけ確かめる）。
+/// `prefix` はファイルの先頭（最大 `DETECT_PREFIX`）、`whole` は `prefix` がファイル全体か。全体は読まない。
+pub(crate) fn detect(prefix: &[u8], whole: bool, forced: Option<&'static Encoding>) -> Detected {
+    let bom = Encoding::for_bom(prefix);
     if let Some(encoding) = forced {
         let bom_len = bom.filter(|(e, _)| *e == encoding).map_or(0, |(_, len)| len);
-        return Detected { encoding, bom_len, valid_utf8: false };
+        return Detected { encoding, bom_len, check_utf8: is_utf8(encoding) };
     }
     if let Some((encoding, bom_len)) = bom {
-        return Detected { encoding, bom_len, valid_utf8: false };
+        return Detected { encoding, bom_len, check_utf8: is_utf8(encoding) };
     }
-    let prefix = &bytes[..bytes.len().min(DETECT_PREFIX)];
-    if is_valid_utf8(bytes) {
+    if prefix_is_utf8(prefix, whole) {
         // ISO-2022-JP は7ビットなので UTF-8 としても妥当になる。ESC を含む ASCII だけの時は推定に回す。
         let maybe_jis = prefix.contains(&ESC) && prefix.is_ascii();
-        if !maybe_jis || guess(prefix, prefix.len() == bytes.len()) != ISO_2022_JP {
-            return Detected { encoding: UTF_8, bom_len: 0, valid_utf8: true };
+        if maybe_jis && guess(prefix, whole) == ISO_2022_JP {
+            return Detected { encoding: ISO_2022_JP, bom_len: 0, check_utf8: false };
         }
-        return Detected { encoding: ISO_2022_JP, bom_len: 0, valid_utf8: false };
+        return Detected { encoding: UTF_8, bom_len: 0, check_utf8: true };
     }
-    let whole = prefix.len() == bytes.len();
-    // 少し壊れているだけの UTF-8 は、不正な箇所を U+FFFD にして UTF-8 として読む（損失ありになる）。
-    let encoding = if mostly_utf8(prefix, whole) { UTF_8 } else { guess(prefix, whole) };
-    Detected { encoding, bom_len: 0, valid_utf8: false }
+    Detected { encoding: fallback_for_broken_utf8(prefix, whole), bom_len: 0, check_utf8: false }
+}
+
+/// UTF-8 として正しくないと分かった時の文字コード。少し壊れているだけの UTF-8 は、不正な箇所を
+/// U+FFFD にして UTF-8 として読む（損失ありになる）。そうでなければ chardetng で推定する。
+pub(crate) fn fallback_for_broken_utf8(prefix: &[u8], whole: bool) -> &'static Encoding {
+    if mostly_utf8(prefix, whole) { UTF_8 } else { guess(prefix, whole) }
+}
+
+/// 先頭が UTF-8 として正しいか（`whole` でなければ、末尾で切れた文字は不正としない）。
+fn prefix_is_utf8(prefix: &[u8], whole: bool) -> bool {
+    match simdutf8::compat::from_utf8(prefix) {
+        Ok(_) => true,
+        Err(error) => !whole && error.error_len().is_none(),
+    }
 }
 
 /// UTF-8 として正しい多バイト文字が、不正なバイト列より多いか。従来の文字コードの文は
@@ -113,29 +123,55 @@ fn guess(prefix: &[u8], whole: bool) -> &'static Encoding {
     detector.guess(None, Utf8Detection::Deny)
 }
 
-/// `bytes` を `encoding` から UTF-8 に変換して `dst` へ書く（一時ファイル→rename）。
+/// `file` の `range` を `encoding` から UTF-8 に変換して `dst` へ書く（一時ファイル→rename）。
+/// `pread` で少しずつ読む（mmap を読まない。index.rs の冒頭を参照）。`progress(済んだバイト数)` を時々呼ぶ。
 /// 戻り値は不正なバイト列を U+FFFD に置き換えたか。ワーカースレッドから呼ぶこと（O(n)）。
-pub(crate) fn decode_to_file(bytes: &[u8], encoding: &'static Encoding, dst: &Path) -> io::Result<bool> {
+pub(crate) fn decode_to_file(
+    file: &File,
+    range: Range<usize>,
+    encoding: &'static Encoding,
+    dst: &Path,
+    progress: &mut dyn FnMut(u64),
+) -> io::Result<bool> {
     let temp = dst.with_extension("converting");
-    let result = write_decoded(bytes, encoding, &temp).and_then(|lossy| fs::rename(&temp, dst).map(|()| lossy));
+    let result =
+        write_decoded(file, range, encoding, &temp, progress).and_then(|lossy| fs::rename(&temp, dst).map(|()| lossy));
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
     result
 }
 
-fn write_decoded(bytes: &[u8], encoding: &'static Encoding, temp: &Path) -> io::Result<bool> {
+fn write_decoded(
+    file: &File,
+    range: Range<usize>,
+    encoding: &'static Encoding,
+    temp: &Path,
+    progress: &mut dyn FnMut(u64),
+) -> io::Result<bool> {
     let mut writer = BufWriter::with_capacity(CONVERT_BUFFER, File::create(temp)?);
     let mut decoder = encoding.new_decoder_without_bom_handling();
+    let mut input = vec![0u8; CONVERT_BUFFER];
     let mut out = vec![0u8; CONVERT_BUFFER];
-    let mut rest = bytes;
     let mut lossy = false;
+    let mut pos = range.start;
     loop {
-        let (result, read, written, had_errors) = decoder.decode_to_utf8(rest, &mut out, true);
-        lossy |= had_errors;
-        writer.write_all(&out[..written])?;
-        rest = &rest[read..];
-        if result == CoderResult::InputEmpty {
+        let len = input.len().min(range.end - pos);
+        file.read_exact_at(&mut input[..len], pos as u64)?;
+        pos += len;
+        let last = pos == range.end;
+        let mut rest = &input[..len];
+        loop {
+            let (result, read, written, had_errors) = decoder.decode_to_utf8(rest, &mut out, last);
+            lossy |= had_errors;
+            writer.write_all(&out[..written])?;
+            rest = &rest[read..];
+            if result == CoderResult::InputEmpty {
+                break;
+            }
+        }
+        progress((pos - range.start) as u64);
+        if last {
             break;
         }
     }
@@ -225,13 +261,13 @@ fn encode_utf16(text: &Text, little: bool, with_bom: bool, writer: &mut impl Wri
     })
 }
 
-/// テキストを妥当な UTF-8 の断片ごとに渡す（`offset` は断片の文書内の位置）。
+/// テキストを妥当な UTF-8 の断片ごとに渡す（`offset` は断片の文書内の位置）。元ファイルの部分は pread で読む。
 /// ピースは文字境界で切れているが、念のため境界をまたぐ文字は次の断片とつなぐ。
 fn for_each_str(text: &Text, mut visit: impl FnMut(&str, usize) -> Result<(), EncodeError>) -> Result<(), EncodeError> {
     let mut result = Ok(());
     let mut carry: Vec<u8> = Vec::new();
     let mut offset = 0;
-    text.for_each_chunk(0..text.len(), |chunk| {
+    text.read_chunks(0..text.len(), &mut |chunk| {
         if result.is_err() {
             return;
         }
@@ -274,23 +310,30 @@ mod tests {
     fn detects_bom_utf8_and_japanese_legacy_encodings() {
         let sjis = SHIFT_JIS.encode("日本語のテキストです。半角ｶﾅも含む").0;
         let euc = EUC_JP.encode("日本語のテキストです。漢字とひらがな").0;
-        assert_eq!(detect(&sjis, None).encoding, SHIFT_JIS);
-        assert_eq!(detect(&euc, None).encoding, EUC_JP);
+        assert_eq!(detect(&sjis, true, None).encoding, SHIFT_JIS);
+        assert_eq!(detect(&euc, true, None).encoding, EUC_JP);
         let jis = ISO_2022_JP.encode("日本語のテキスト").0;
-        assert_eq!(detect(&jis, None).encoding, ISO_2022_JP);
-        let utf8 = detect("日本語".as_bytes(), None);
-        assert!(utf8.valid_utf8 && utf8.encoding == UTF_8);
-        let bom = detect(b"\xFF\xFEa\x00", None);
+        assert_eq!(detect(&jis, true, None).encoding, ISO_2022_JP);
+        let utf8 = detect("日本語".as_bytes(), true, None);
+        assert!(utf8.check_utf8 && utf8.encoding == UTF_8);
+        let bom = detect(b"\xFF\xFEa\x00", true, None);
         assert_eq!((bom.encoding, bom.bom_len), (UTF_16LE, 2));
-        assert_eq!(detect(b"\xFF\xFEa\x00", Some(UTF_16BE)).bom_len, 0, "a forced encoding only strips its own BOM");
+        assert_eq!(
+            detect(b"\xFF\xFEa\x00", true, Some(UTF_16BE)).bom_len,
+            0,
+            "a forced encoding only strips its own BOM"
+        );
     }
 
     #[test]
     fn mostly_utf8_with_a_few_broken_bytes_is_read_as_utf8() {
-        let broken = detect(b"abc\xff\xfe\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n", None);
-        assert_eq!((broken.encoding, broken.valid_utf8), (UTF_8, false));
+        let broken = detect(b"abc\xff\xfe\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n", true, None);
+        assert_eq!((broken.encoding, broken.check_utf8), (UTF_8, false));
+        let cut = "日本語".as_bytes();
+        assert!(detect(&cut[..4], false, None).check_utf8, "a char cut at the end of the prefix is not an error");
+        assert!(!detect(&cut[..4], true, None).check_utf8, "but it is when the prefix is the whole file");
         let sjis = SHIFT_JIS.encode("abc日本語のテキスト").0;
-        assert_eq!(detect(&sjis, None).encoding, SHIFT_JIS, "legacy text rarely forms valid UTF-8 sequences");
+        assert_eq!(detect(&sjis, true, None).encoding, SHIFT_JIS, "legacy text rarely forms valid UTF-8 sequences");
     }
 
     #[test]

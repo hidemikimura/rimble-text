@@ -9,6 +9,7 @@ use ed_core::{Selection, Text};
 
 use crate::glyph_atlas::{AtlasError, GlyphAtlas, GlyphKey};
 use crate::ime::{DisplayLine, ImeDocument};
+use crate::long_line;
 use crate::renderer::{Instance, KIND_COLOR_GLYPH, KIND_MASK_GLYPH, KIND_SOLID};
 use crate::scene_chrome;
 use crate::status_bar::STATUS_BAR_HEIGHT;
@@ -93,9 +94,14 @@ impl Painter<'_> {
         max_width: f64,
     ) -> Result<(), AtlasError> {
         let baseline = top + self.shaper.baseline;
+        // 左へ見えなくなったグリフは積まない（長大行の塊は数千文字ある）。幅の広いグリフの分だけ余裕を見る。
+        let min_x = -self.shaper.line_height * 2.0;
         for glyph in &layout.glyphs {
             if glyph.x >= max_width || x + glyph.x > self.geometry.width {
                 break;
+            }
+            if x + glyph.x < min_x {
+                continue;
             }
             let font = self.shaper.font(glyph.font);
             let key = GlyphKey { font: glyph.font, glyph: glyph.glyph };
@@ -128,46 +134,81 @@ pub fn build(painter: &mut Painter<'_>, workspace: &Workspace) -> Result<f64, At
 
 fn text_area(p: &mut Painter<'_>, tab: &Tab) -> Result<f64, AtlasError> {
     let text = tab.document.buffer.text();
-    let viewport = &tab.view.viewport;
-    let primary = tab.view.selections.primary();
-    let doc = ImeDocument { text, caret: primary.head, marked: tab.view.marked.as_ref() };
-    let lines = viewport.visible_lines(text.line_count());
+    let lines = tab.view.viewport.visible_lines(text.line_count());
     let selections = selections_in(tab, text, &lines);
-    let origin_x = p.geometry.text_left() - viewport.scroll_x;
-    let newline_width = p.shaper.line_height / 3.0;
     let mut content_width: f64 = 0.0;
     for line in lines {
-        let display = doc.display_line(line);
-        let layout = p.shaper.layout(&display.text);
-        let top = TEXT_TOP + viewport.line_top(line);
-        let line_width = layout.x_for_byte(display.text.len());
-        content_width = content_width.max(line_width);
-        let range = text.line_range(line);
-        if selections.iter().any(|s| range.contains(&s.head) || s.head == range.end) {
-            p.rect(0.0, top, p.geometry.width, p.shaper.line_height, CURRENT_LINE_COLOR);
-        }
-        for sel in selections.iter().filter(|s| !s.is_empty()) {
-            let r = sel.range();
-            if r.start > range.end || r.end <= range.start {
-                continue;
-            }
-            let x0 = layout.x_for_byte(display.display_byte(r.start.max(range.start)));
-            let x1 = if r.end > range.end {
-                line_width + newline_width
-            } else {
-                layout.x_for_byte(display.display_byte(r.end))
-            };
-            p.rect(origin_x + x0, top, x1 - x0, p.shaper.line_height, SELECTION_COLOR);
-        }
-        p.glyphs(&layout, origin_x, top, TEXT_COLOR, f64::INFINITY)?;
-        underlines(p, &layout, &display, origin_x, top);
-        for sel in selections.iter().filter(|s| range.start <= s.head && s.head <= range.end) {
-            let byte = caret_display_byte(tab, &display, sel, primary.head);
-            let x = origin_x + layout.x_for_byte(byte);
-            p.rect(x, top, CARET_WIDTH, p.shaper.line_height, CARET_COLOR);
-        }
+        content_width = content_width.max(text_line(p, tab, &selections, line)?);
     }
     Ok(content_width)
+}
+
+/// 1行を描く（長大行は見えている塊だけ）。戻り値は行の幅（長大行は概算）。
+fn text_line(p: &mut Painter<'_>, tab: &Tab, selections: &[Selection], line: usize) -> Result<f64, AtlasError> {
+    let text = tab.document.buffer.text();
+    let viewport = &tab.view.viewport;
+    let range = text.line_range(line);
+    let top = TEXT_TOP + viewport.line_top(line);
+    if selections.iter().any(|s| range.contains(&s.head) || s.head == range.end) {
+        p.rect(0.0, top, p.geometry.width, p.shaper.line_height, CURRENT_LINE_COLOR);
+    }
+    let widths = p.shaper.char_widths();
+    let visible = viewport.scroll_x..viewport.scroll_x + p.geometry.text_area_size().0;
+    let doc = ImeDocument { text, caret: tab.view.selections.primary().head, marked: tab.view.marked.as_ref() };
+    let mut width = 0.0;
+    for span in long_line::chunks_in(text, &range, visible, widths) {
+        let x = long_line::span_x(text, range.start, span.start, widths);
+        let display = doc.display_span(&range, span.clone());
+        let layout = p.shaper.layout(&display.text);
+        width = x + layout.x_for_byte(display.text.len());
+        let origin_x = p.geometry.text_left() - viewport.scroll_x + x;
+        let view = SpanView { display: &display, layout: &layout, span, line: &range, origin_x, top };
+        draw_span(p, tab, selections, &view)?;
+    }
+    Ok(long_line::estimated_width(text, &range, widths).unwrap_or(width))
+}
+
+/// 描く1つの塊（短い行は行全体）。
+struct SpanView<'a> {
+    display: &'a DisplayLine,
+    layout: &'a LineLayout,
+    /// 塊のバッファ上の範囲と、それを含む行の範囲。
+    span: Range<usize>,
+    line: &'a Range<usize>,
+    /// 塊の先頭のビュー座標と、行の上端。
+    origin_x: f64,
+    top: f64,
+}
+
+fn draw_span(p: &mut Painter<'_>, tab: &Tab, selections: &[Selection], v: &SpanView<'_>) -> Result<(), AtlasError> {
+    selection_rects(p, selections, v);
+    p.glyphs(v.layout, v.origin_x, v.top, TEXT_COLOR, f64::INFINITY)?;
+    underlines(p, v.layout, v.display, v.origin_x, v.top);
+    let primary_head = tab.view.selections.primary().head;
+    for sel in selections.iter().filter(|s| long_line::caret_in(&v.span, v.line, s.head)) {
+        let byte = caret_display_byte(tab, v.display, sel, primary_head);
+        p.rect(v.origin_x + v.layout.x_for_byte(byte), v.top, CARET_WIDTH, p.shaper.line_height, CARET_COLOR);
+    }
+    Ok(())
+}
+
+/// 塊にかかる選択範囲。行末を越える選択は改行の分だけ右へ伸ばす。
+fn selection_rects(p: &mut Painter<'_>, selections: &[Selection], v: &SpanView<'_>) {
+    let span_width = v.layout.x_for_byte(v.display.text.len());
+    let newline_width = if v.span.end == v.line.end { p.shaper.line_height / 3.0 } else { 0.0 };
+    for sel in selections.iter().filter(|s| !s.is_empty()) {
+        let r = sel.range();
+        if r.start > v.span.end || r.end <= v.span.start {
+            continue;
+        }
+        let x0 = v.layout.x_for_byte(v.display.display_byte(r.start.max(v.span.start)));
+        let x1 = if r.end > v.span.end {
+            span_width + newline_width
+        } else {
+            v.layout.x_for_byte(v.display.display_byte(r.end))
+        };
+        p.rect(v.origin_x + x0, v.top, x1 - x0, p.shaper.line_height, SELECTION_COLOR);
+    }
 }
 
 /// 可視行に関わる選択範囲だけを集める。

@@ -7,6 +7,7 @@ use std::ops::Range;
 
 use ed_core::Text;
 
+use crate::long_line;
 use crate::utf16::{len_utf16, utf16_to_byte};
 
 /// IME の未確定文字列。
@@ -25,11 +26,11 @@ impl MarkedText {
     }
 }
 
-/// 表示用の1行。未確定文字列があればカーソル位置に挿入済み。
+/// 表示用の1行（長大行ではその塊）。未確定文字列があればカーソル位置に挿入済み。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DisplayLine {
     pub text: String,
-    /// バッファ上の行頭オフセット。
+    /// バッファ上の先頭オフセット（行頭、または長大行の塊の先頭）。
     pub buffer_start: usize,
     /// 未確定文字列の範囲（`text` 内の UTF-8 バイト）。
     pub marked: Option<Range<usize>>,
@@ -71,20 +72,25 @@ pub struct ImeDocument<'a> {
 }
 
 impl ImeDocument<'_> {
-    pub fn display_line(&self, line: usize) -> DisplayLine {
+    /// `line` のうち `offset` を含む部分（短い行は行全体、長大行はその塊）を表示用に切り出す。
+    pub fn display_at(&self, line: usize, offset: usize) -> DisplayLine {
         let range = self.text.line_range(line);
-        let mut text = self.text.slice_to_string(range.clone());
-        let caret_line = self.text.line_of_offset(self.caret);
-        let Some(marked) = self.marked.filter(|_| caret_line == line) else {
-            return DisplayLine { text, buffer_start: range.start, marked: None, marked_selected: None };
+        self.display_span(&range, long_line::chunk_range(self.text, &range, offset))
+    }
+
+    /// 行 `line_range` の中の `span` を表示用に切り出す。未確定文字列はキャレットを描く塊に差し込む。
+    pub fn display_span(&self, line_range: &Range<usize>, span: Range<usize>) -> DisplayLine {
+        let mut text = self.text.slice_to_string(span.clone());
+        let Some(marked) = self.marked.filter(|_| long_line::caret_in(&span, line_range, self.caret)) else {
+            return DisplayLine { text, buffer_start: span.start, marked: None, marked_selected: None };
         };
-        let at = (self.caret - range.start).min(text.len());
+        let at = (self.caret - span.start).min(text.len());
         text.insert_str(at, &marked.text);
         let sel_start = at + utf16_to_byte(&marked.text, marked.selected_utf16.start);
         let sel_end = at + utf16_to_byte(&marked.text, marked.selected_utf16.end);
         DisplayLine {
             text,
-            buffer_start: range.start,
+            buffer_start: span.start,
             marked: Some(at..at + marked.text.len()),
             marked_selected: (sel_end > sel_start).then_some(sel_start..sel_end),
         }
@@ -115,14 +121,15 @@ impl ImeDocument<'_> {
         }
     }
 
-    /// 表示上の文書の UTF-16 位置 → （行, 表示行内バイト位置）。
-    pub fn display_position(&self, utf16: usize) -> (usize, usize) {
+    /// 表示上の文書の UTF-16 位置 → （行, その位置を含む表示行の塊, 塊内のバイト位置）。
+    pub fn display_position(&self, utf16: usize) -> (usize, DisplayLine, usize) {
         if let Some((m, range)) = self.marked.zip(self.marked_range())
             && (range.start..=range.end).contains(&utf16)
         {
             let line = self.text.line_of_offset(self.caret);
-            let col = self.caret - self.text.line_start(line);
-            return (line, col + utf16_to_byte(&m.text, utf16 - range.start));
+            let display = self.display_at(line, self.caret);
+            let byte = self.caret - display.buffer_start + utf16_to_byte(&m.text, utf16 - range.start);
+            return (line, display, byte);
         }
         let shifted = match self.marked_range() {
             Some(range) if utf16 > range.end => utf16 - range.len(),
@@ -130,13 +137,13 @@ impl ImeDocument<'_> {
         };
         let offset = self.text.utf16_to_offset(shifted);
         let line = self.text.line_of_offset(offset);
-        let display = self.display_line(line);
-        (line, display.display_byte(offset))
+        let display = self.display_at(line, offset);
+        let byte = display.display_byte(offset);
+        (line, display, byte)
     }
 
-    /// （行, 表示行内バイト位置） → 表示上の文書の UTF-16 位置。
-    pub fn display_utf16(&self, line: usize, display_byte: usize) -> usize {
-        let display = self.display_line(line);
+    /// 表示行の塊 `display` 内のバイト位置 → 表示上の文書の UTF-16 位置。
+    pub fn display_utf16(&self, display: &DisplayLine, display_byte: usize) -> usize {
         let display_byte = display_byte.min(display.text.len());
         if let Some(m) = &display.marked
             && display_byte > m.start

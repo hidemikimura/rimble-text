@@ -14,6 +14,9 @@ impl LineMetrics for Mono {
     fn byte_for_x(&mut self, line: &str, x: f64) -> usize {
         line.char_indices().nth(x as usize).map_or(line.len(), |(i, _)| i)
     }
+    fn char_widths(&self) -> crate::long_line::CharWidths {
+        crate::long_line::CharWidths { half: 1.0, wide: 1.0 }
+    }
     fn next_grapheme(&self, s: &str, byte: usize) -> usize {
         byte + s[byte..].chars().next().map_or(0, char::len_utf8)
     }

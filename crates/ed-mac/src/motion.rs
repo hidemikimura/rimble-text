@@ -1,9 +1,14 @@
 //! カーソル移動。文字単位の移動は書記素クラスタ（絵文字の結合など）を1つとして扱う。
 //!
 //! 書記素境界と x 座標は表示系（CoreText）に依存するので `LineMetrics` 越しに受け取る。
-//! 行が長くても計算量が一定になるよう、書記素境界はカーソル周辺の窓だけで求める。
+//! 行が長くても計算量が一定になるよう、書記素境界・単語・インデントはカーソル周辺の窓だけで、
+//! x 座標は長大行の塊（`long_line`）だけで求める。
+
+use std::ops::Range;
 
 use ed_core::{Selection, Selections, Text, next_word_end, prev_word_start};
+
+use crate::long_line::{self, CharWidths};
 
 /// 書記素境界を探すときに切り出す窓の大きさ（バイト）。
 const GRAPHEME_WINDOW: usize = 256;
@@ -34,6 +39,8 @@ pub trait LineMetrics {
     fn next_grapheme(&self, s: &str, byte: usize) -> usize;
     /// `byte` の前の書記素境界（`byte > 0`）。
     fn prev_grapheme(&self, s: &str, byte: usize) -> usize;
+    /// 半角・全角1文字の幅（長大行の塊の横位置の概算に使う）。
+    fn char_widths(&self) -> CharWidths;
 }
 
 pub struct MoveContext<'a, M: LineMetrics> {
@@ -75,11 +82,16 @@ impl<M: LineMetrics> MoveContext<'_, M> {
             Motion::WordLeft if head <= range.start => text.prev_char_offset(head),
             Motion::WordRight if head >= range.end => text.next_char_offset(head),
             Motion::WordLeft => {
-                range.start + prev_word_start(&text.slice_to_string(range.start..head), head - range.start)
+                let start = long_line::window(text, &range, head, head).start;
+                start + prev_word_start(&text.slice_to_string(start..head), head - start)
             }
-            Motion::WordRight => head + next_word_end(&text.slice_to_string(head..range.end), 0),
+            Motion::WordRight => {
+                let end = long_line::window(text, &range, head, head).end;
+                head + next_word_end(&text.slice_to_string(head..end), 0)
+            }
             Motion::LineStart => {
-                smart_line_start(&text.slice_to_string(range.clone()), head - range.start) + range.start
+                let indent_window = range.start..long_line::window(text, &range, range.start, range.start).end;
+                smart_line_start(&text.slice_to_string(indent_window), head - range.start) + range.start
             }
             Motion::LineEnd => range.end,
             Motion::DocStart => 0,
@@ -104,13 +116,9 @@ impl<M: LineMetrics> MoveContext<'_, M> {
     fn vertical(&mut self, sel: &Selection, motion: Motion, extend: bool) -> Selection {
         let text = self.text;
         let line = text.line_of_offset(sel.head);
-        let start = text.line_start(line);
         let goal_x = match sel.goal_x {
             Some(x) => x,
-            None => {
-                let line_text = text.slice_to_string(text.line_range(line));
-                self.metrics.x_for_byte(&line_text, sel.head - start)
-            }
+            None => self.x_in_line(&text.line_range(line), sel.head),
         };
         let last = text.line_count() - 1;
         let (target_line, edge) = match motion {
@@ -120,14 +128,28 @@ impl<M: LineMetrics> MoveContext<'_, M> {
             _ => ((line < last).then(|| (line + self.page_lines).min(last)), text.len()),
         };
         let head = match target_line {
-            Some(target) => {
-                let range = text.line_range(target);
-                let line_text = text.slice_to_string(range.clone());
-                range.start + self.metrics.byte_for_x(&line_text, goal_x).min(line_text.len())
-            }
+            Some(target) => self.offset_at_x(&text.line_range(target), goal_x),
             None => edge,
         };
         Selection { goal_x: target_line.map(|_| goal_x), ..sel.moved_to(head, extend) }
+    }
+}
+
+impl<M: LineMetrics> MoveContext<'_, M> {
+    /// 行内のオフセットの、行頭からの x（長大行はその塊だけを切り出す。塊の位置は概算）。
+    fn x_in_line(&mut self, line: &Range<usize>, offset: usize) -> f64 {
+        let span = long_line::chunk_range(self.text, line, offset);
+        let span_x = long_line::span_x(self.text, line.start, span.start, self.metrics.char_widths());
+        span_x + self.metrics.x_for_byte(&self.text.slice_to_string(span.clone()), offset - span.start)
+    }
+
+    /// 行頭から `x` の位置に最も近い行内のオフセット。
+    fn offset_at_x(&mut self, line: &Range<usize>, x: f64) -> usize {
+        let widths = self.metrics.char_widths();
+        let span = long_line::chunk_at_x(self.text, line, x, widths);
+        let span_x = long_line::span_x(self.text, line.start, span.start, widths);
+        let content = self.text.slice_to_string(span.clone());
+        span.start + self.metrics.byte_for_x(&content, x - span_x).min(content.len())
     }
 }
 

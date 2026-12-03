@@ -81,7 +81,18 @@ pub fn line_ending_label(ending: LineEnding) -> &'static str {
     }
 }
 
-/// ステータスバー左端の文言。選択がなければ主カーソルの行と列（1始まり、列は文字数）、
+/// ステータスバー左端の文言。読み込み中で進み具合が分かれば進み具合、そうでなければ `selection_label`。
+pub fn left_label(document: &Document, selections: &Selections) -> String {
+    match document.progress.filter(|_| document.loading) {
+        Some(progress) if progress.preview => {
+            format!("読み込み中 {}%（先頭だけを表示しています。読み終わるまで編集できません）", progress.percent())
+        }
+        Some(progress) => format!("読み込み中 {}%", progress.percent()),
+        None => selection_label(document.buffer.text(), selections),
+    }
+}
+
+/// ステータスバー左端の文言（読み込み後）。選択がなければ主カーソルの行と列（1始まり、列は文字数）、
 /// あれば選択している文字数（CRLF は1文字。複数の選択範囲は合計）と、複数行にわたる時は行数。
 /// 集計は O(選択範囲の数 × log n)（毎フレーム呼ぶので選択の中身は走査しない）。
 pub fn selection_label(text: &Text, selections: &Selections) -> String {

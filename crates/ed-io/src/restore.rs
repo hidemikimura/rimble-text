@@ -11,7 +11,7 @@ use ed_core::{AddBuffer, Buffer, ByteSource, Text};
 use crate::encoding::{Encoding, encoding_for_name};
 use crate::error::IoError;
 use crate::journal::{read_add, read_latest};
-use crate::open::{content_range, load_decoded, map_file, open_text};
+use crate::open::{content_range, index_text, load_decoded, map_file, open_text};
 use crate::session_dir::SessionDir;
 use crate::session_file::{BufferRecord, Fingerprint};
 
@@ -101,7 +101,7 @@ fn restore_edits(dir: &SessionDir, record: &BufferRecord) -> Result<Option<Resto
             // 元ファイルが開いた時のままなら、それを使ってクローンを作り直す（UTF-8 以外は同じ文字コードで変換し直す）。
             (Some(path), Some(now)) if Some(now) == record.fingerprint => {
                 let encoding = recorded_encoding(record).or(Some(encoding_rs::UTF_8));
-                let decoded = load_decoded(path, now.len, &clone_path, encoding)?;
+                let decoded = load_decoded(path, now.len, &clone_path, encoding, &mut ())?;
                 (Some(decoded.source), decoded.cloned)
             }
             _ => (None, false),
@@ -111,11 +111,22 @@ fn restore_edits(dir: &SessionDir, record: &BufferRecord) -> Result<Option<Resto
     let added = read_add(&add_path).map_err(|e| IoError::io(&add_path, e))?;
     let journal_path = dir.journal_path(&record.id);
     let Some(refs) = read_latest(&journal_path).map_err(|e| IoError::io(&journal_path, e))? else { return Ok(None) };
-    let Some(text) = Text::from_piece_refs(&refs, original.clone(), Arc::clone(&added)) else { return Ok(None) };
-    let saved = original.map_or_else(Text::new, |source| {
-        let range = content_range(source.bytes(), record.has_bom);
-        Text::from_source(source, range)
-    });
+    // 保存済みの内容（未編集かの判定用）。クローンは mmap で読まず、pread で並列に集計する。
+    // 編集後の内容はそのピースを使い回して組む（元ファイルを読み通さない）。
+    let saved = match &original {
+        Some(source) if cloned => {
+            let range = content_range(source.bytes(), record.has_bom);
+            Some(index_text(source, &clone_path, range)?)
+        }
+        Some(source) => Some(Text::from_source(Arc::clone(source), content_range(source.bytes(), record.has_bom))),
+        None => None,
+    };
+    let text = match &saved {
+        Some(saved) => Text::from_piece_refs_indexed(&refs, saved, Arc::clone(&added)),
+        None => Text::from_piece_refs(&refs, None, Arc::clone(&added)),
+    };
+    let Some(text) = text else { return Ok(None) };
+    let saved = saved.unwrap_or_default();
     let mut buffer = Buffer::restored(text, AddBuffer::restored(added.len() as u64), saved);
     buffer.has_bom = record.has_bom;
     buffer.line_ending = record.line_ending.into();

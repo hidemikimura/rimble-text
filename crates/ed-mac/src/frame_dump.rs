@@ -5,6 +5,7 @@
 //! `RIMBLE_DEBUG_TYPE=文字列` で、起動時の無題タブと開いた各ファイルの先頭にその文字列を入力する
 //! （キー入力を送れない環境で、未保存復元を `kill -9` まで通して確かめるため）。
 //! `RIMBLE_DEBUG_QUIT_AFTER_SECS=秒` で、その秒数の後に通常の終了（Cmd+Q と同じ `terminate:`）をする。
+//! `RIMBLE_DEBUG_SAVE_AFTER_SECS=秒` で、その秒数の後にアクティブなタブを保存する（Cmd+S と同じ `saveDocument:`）。
 
 use std::fs;
 use std::io;
@@ -18,6 +19,7 @@ pub const DUMP_FRAME_ENV: &str = "RIMBLE_DUMP_FRAME";
 pub const DEMO_MARKED_ENV: &str = "RIMBLE_DEMO_MARKED";
 pub const DEBUG_TYPE_ENV: &str = "RIMBLE_DEBUG_TYPE";
 pub const DEBUG_QUIT_AFTER_ENV: &str = "RIMBLE_DEBUG_QUIT_AFTER_SECS";
+pub const DEBUG_SAVE_AFTER_ENV: &str = "RIMBLE_DEBUG_SAVE_AFTER_SECS";
 
 const BMP_HEADER_SIZE: u32 = 14 + 40;
 const BYTES_PER_PIXEL: usize = 4;
@@ -89,13 +91,25 @@ pub fn type_debug_text(tab: &mut crate::workspace::Tab) {
     }
 }
 
-/// `RIMBLE_DEBUG_QUIT_AFTER_SECS` が設定されていれば、その秒数の後に `terminate:` を予約する。
-pub fn schedule_debug_quit() {
-    let Some(secs) = std::env::var(DEBUG_QUIT_AFTER_ENV).ok().and_then(|v| v.parse::<f64>().ok()) else { return };
+/// `RIMBLE_DEBUG_SAVE_AFTER_SECS`・`RIMBLE_DEBUG_QUIT_AFTER_SECS` が設定されていれば、その秒数の後に
+/// 保存（Cmd+S と同じ `saveDocument:`）・終了（Cmd+Q と同じ `terminate:`）を予約する。
+pub fn schedule_debug_actions() {
+    after_env_secs(DEBUG_SAVE_AFTER_ENV, |app| {
+        // ターミナルから起動するとキーウィンドウがないことがあるので、ウィンドウの最初のレスポンダへ直接送る。
+        let target = app.windows().firstObject().and_then(|window| window.firstResponder());
+        let target = target.as_deref().map(|responder| -> &objc2::runtime::AnyObject { responder });
+        // SAFETY: saveDocument: は送り手を1つ受け取るアクション。宛先はエディタのビュー（なければレスポンダチェーン）。
+        unsafe { app.sendAction_to_from(objc2::sel!(saveDocument:), target, None) };
+    });
+    after_env_secs(DEBUG_QUIT_AFTER_ENV, |app| app.terminate(None));
+}
+
+fn after_env_secs(env: &str, action: fn(&objc2_app_kit::NSApplication)) {
+    let Some(secs) = std::env::var(env).ok().and_then(|v| v.parse::<f64>().ok()) else { return };
     let when = dispatch2::DispatchTime::try_from(std::time::Duration::from_secs_f64(secs.max(0.0)));
-    let _ = dispatch2::DispatchQueue::main().after(when.unwrap_or(dispatch2::DispatchTime::NOW), || {
+    let _ = dispatch2::DispatchQueue::main().after(when.unwrap_or(dispatch2::DispatchTime::NOW), move || {
         if let Some(mtm) = objc2_foundation::MainThreadMarker::new() {
-            objc2_app_kit::NSApplication::sharedApplication(mtm).terminate(None);
+            action(&objc2_app_kit::NSApplication::sharedApplication(mtm));
         }
     });
 }

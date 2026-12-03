@@ -5,6 +5,7 @@
 mod crc32;
 mod encoding;
 mod error;
+mod index;
 mod journal;
 mod open;
 mod restore;
@@ -15,7 +16,7 @@ mod session_file;
 pub use encoding::{Encoding, EncodingChoice, UTF_8, encoding_choices, encoding_for_name};
 pub use error::IoError;
 pub use journal::{append_add, append_checkpoint, read_add, read_latest};
-pub use open::{OpenedFile, open_text};
+pub use open::{OpenObserver, OpenedFile, Preview, open_text, open_text_observed};
 pub use restore::{RestoreNotice, RestoredBuffer, restore_buffer};
 pub use save::{SaveFormat, save_text};
 pub use session_dir::SessionDir;

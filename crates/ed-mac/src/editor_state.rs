@@ -13,7 +13,8 @@ use crate::commands::{EditCommand, INDENT};
 use crate::editing;
 use crate::glyph_atlas::{AtlasError, GlyphAtlas};
 use crate::gpu::GpuContext;
-use crate::ime::{ImeDocument, MarkedText};
+use crate::ime::{DisplayLine, ImeDocument, MarkedText};
+use crate::long_line;
 use crate::metrics::CoreTextMetrics;
 use crate::motion::{self, MoveContext};
 use crate::renderer::Renderer;
@@ -41,9 +42,9 @@ pub struct EditorState {
 
 impl EditorState {
     pub fn new(startup: StartupClock) -> Self {
-        let mut shaper = Shaper::new();
+        let shaper = Shaper::new();
         mark(c"font loaded");
-        let digit_width = shaper.layout("0").x_for_byte(1);
+        let digit_width = shaper.cell_width;
         #[allow(unused_mut)]
         let mut workspace = Workspace::new(shaper.line_height);
         #[cfg(debug_assertions)]
@@ -116,9 +117,9 @@ impl EditorState {
         let text = tab.document.buffer.text();
         let head = tab.view.selections.primary().head;
         let line = text.line_of_offset(head);
-        let display = ImeDocument { text, caret: head, marked: tab.view.marked.as_ref() }.display_line(line);
-        let x = self.shaper.layout(&display.text).x_for_byte(display.display_byte(head));
+        let display = ImeDocument { text, caret: head, marked: tab.view.marked.as_ref() }.display_at(line, head);
         let lines = text.line_count();
+        let x = self.x_in_line(line, &display, display.display_byte(head));
         let tab = self.workspace.active_mut();
         tab.view.viewport = tab.view.viewport.scrolled_to_show(line, lines).scrolled_to_show_x(x);
     }
@@ -237,12 +238,10 @@ impl EditorState {
 
     /// 表示上の文書の UTF-16 範囲の先頭行部分を囲む矩形（ビュー座標、y 下向き）。
     pub fn rect_for_utf16_range(&mut self, start: usize, end: usize) -> CGRect {
-        let (from_line, from_byte) = self.ime_document().display_position(start);
-        let (to_line, to_byte) = self.ime_document().display_position(end.max(start));
-        let display = self.ime_document().display_line(from_line);
-        let layout = self.shaper.layout(&display.text);
-        let x0 = layout.x_for_byte(from_byte);
-        let x1 = if to_line == from_line { layout.x_for_byte(to_byte) } else { x0 };
+        let (from_line, from, from_byte) = self.ime_document().display_position(start);
+        let (to_line, to, to_byte) = self.ime_document().display_position(end.max(start));
+        let x0 = self.x_in_line(from_line, &from, from_byte);
+        let x1 = if to_line == from_line { self.x_in_line(to_line, &to, to_byte) } else { x0 };
         let viewport = self.workspace.active().view.viewport;
         let left = self.geometry().text_left() - viewport.scroll_x;
         let top = TEXT_TOP + viewport.line_top(from_line);
@@ -251,25 +250,38 @@ impl EditorState {
 
     /// ビュー座標の点にある文字位置（表示上の文書の UTF-16）。
     pub fn utf16_at_point(&mut self, point: CGPoint) -> usize {
-        let (line, byte) = self.display_position_at_point(point);
-        self.ime_document().display_utf16(line, byte)
+        let (display, byte) = self.display_at_point(point);
+        self.ime_document().display_utf16(&display, byte)
     }
 
-    /// ビュー座標の点にある（行, 表示行内バイト位置）。
-    fn display_position_at_point(&mut self, point: CGPoint) -> (usize, usize) {
-        let geometry = self.geometry();
-        let viewport = self.workspace.active().view.viewport;
-        let lines = self.workspace.active().document.buffer.text().line_count();
-        let line = viewport.line_at_y(point.y - TEXT_TOP, lines);
-        let display = self.ime_document().display_line(line);
-        let x = point.x - geometry.text_left() + viewport.scroll_x;
-        (line, self.shaper.layout(&display.text).byte_for_x(x))
+    /// ビュー座標の点にある（表示行の塊, 塊内のバイト位置）。
+    fn display_at_point(&mut self, point: CGPoint) -> (DisplayLine, usize) {
+        let x = point.x - self.geometry().text_left();
+        let widths = self.shaper.char_widths();
+        let tab = self.workspace.active();
+        let text = tab.document.buffer.text();
+        let line = tab.view.viewport.line_at_y(point.y - TEXT_TOP, text.line_count());
+        let x = x + tab.view.viewport.scroll_x;
+        let range = text.line_range(line);
+        let span = long_line::chunk_at_x(text, &range, x, widths);
+        let span_x = long_line::span_x(text, range.start, span.start, widths);
+        let doc = ImeDocument { text, caret: tab.view.selections.primary().head, marked: tab.view.marked.as_ref() };
+        let display = doc.display_span(&range, span);
+        let byte = self.shaper.layout(&display.text).byte_for_x(x - span_x);
+        (display, byte)
+    }
+
+    /// 表示行の塊 `display` 内のバイト位置の、行頭からの x（長大行では塊の位置が概算）。
+    fn x_in_line(&mut self, line: usize, display: &DisplayLine, byte: usize) -> f64 {
+        let text = self.workspace.active().document.buffer.text();
+        let span_x = long_line::span_x(text, text.line_start(line), display.buffer_start, self.shaper.char_widths());
+        span_x + self.shaper.layout(&display.text).x_for_byte(byte)
     }
 
     /// ビュー座標の点にあるバッファ上のオフセット（未確定文字列は無視）。
     pub fn offset_at_point(&mut self, point: CGPoint) -> usize {
-        let (line, byte) = self.display_position_at_point(point);
-        self.ime_document().display_line(line).buffer_offset(byte)
+        let (display, byte) = self.display_at_point(point);
+        display.buffer_offset(byte)
     }
 
     // ---- 描画 ----

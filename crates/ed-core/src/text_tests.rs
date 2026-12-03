@@ -1,5 +1,7 @@
 use super::*;
+use crate::MAX_PIECE_LEN;
 use proptest::prelude::*;
+use std::ops::Range;
 
 fn text(s: &str) -> (Text, AddBuffer) {
     let mut add = AddBuffer::new();
@@ -116,6 +118,40 @@ fn piece_refs_round_trip_through_original_and_add_file() {
     assert!(Text::from_piece_refs(&refs, None, truncated).is_none());
 }
 
+#[test]
+fn piece_refs_merge_contiguous_pieces_so_checkpoints_stay_small() {
+    let original = "abc\nあいう\n".repeat(MAX_PIECE_LEN / 4); // 複数ピース
+    let source: Arc<dyn ByteSource> = Arc::new(original.clone().into_bytes());
+    let t = Text::from_source(Arc::clone(&source), 0..original.len());
+    assert_eq!(t.piece_refs(), [PieceRef { origin: PieceOrigin::Original, start: 0, len: original.len() as u64 }]);
+    let mut add = AddBuffer::new();
+    let edited = t.insert(100, "x", &mut add).insert(101, "y", &mut add);
+    let refs = edited.piece_refs();
+    assert_eq!(refs.len(), 3, "original, the two typed characters as one, original: {refs:?}");
+    let add_file: Vec<u8> = add.take_unflushed().iter().flat_map(|c| c.to_vec()).collect();
+    let rebuilt = Text::from_piece_refs(&refs, Some(source), Arc::from(add_file)).unwrap();
+    assert_eq!(content(&rebuilt), content(&edited));
+}
+
+#[test]
+fn piece_refs_rebuild_from_an_indexed_original_without_rescanning() {
+    let original = "一行目\r\n二行目\nthree\rfour".repeat(MAX_PIECE_LEN / 8);
+    let source: Arc<dyn ByteSource> = Arc::new(original.clone().into_bytes());
+    let saved = Text::from_source(Arc::clone(&source), 0..original.len());
+    let mut add = AddBuffer::new();
+    let unit = "一行目\r\n二行目\nthree\rfour".len();
+    let deleted = saved.insert(3, "挿入", &mut add).delete(unit * 2000 + 3..unit * 4000 + 12);
+    let edited = deleted.insert(deleted.len() - 4, "\r\n末尾", &mut add);
+    let add_file: Arc<[u8]> = add.take_unflushed().iter().flat_map(|c| c.to_vec()).collect::<Vec<u8>>().into();
+    let refs = edited.piece_refs();
+    let rebuilt = Text::from_piece_refs_indexed(&refs, &saved, Arc::clone(&add_file)).unwrap();
+    assert_eq!(content(&rebuilt), content(&edited));
+    assert_eq!(rebuilt.summary(), edited.summary());
+    assert_eq!(rebuilt.line_start(1000), edited.line_start(1000));
+    let outside = [PieceRef { origin: PieceOrigin::Original, start: 0, len: original.len() as u64 + 1 }];
+    assert!(Text::from_piece_refs_indexed(&outside, &saved, add_file).is_none());
+}
+
 #[derive(Clone, Debug)]
 enum Op {
     Insert(usize, String),
@@ -137,6 +173,58 @@ fn char_boundary(s: &str, raw: usize) -> usize {
         at -= 1;
     }
     at
+}
+
+#[test]
+fn text_from_indexed_pieces_matches_text_from_source() {
+    let content = "一行目\r\n二行目\nthree\rfour".repeat(50).into_bytes();
+    let len = content.len();
+    let source: Arc<dyn ByteSource> = Arc::new(content.clone());
+    let cuts = [0, 7, 100, 333, len];
+    let pieces = cuts.windows(2).map(|w| (w[0]..w[1], TextSummary::of(&content[w[0]..w[1]]))).collect();
+    let indexed = Text::from_indexed(Arc::clone(&source), pieces);
+    let plain = Text::from_source(source, 0..len);
+    assert_eq!(content_of(&indexed), content_of(&plain));
+    assert_eq!(indexed.summary(), plain.summary());
+    assert_eq!(indexed.line_start(57), plain.line_start(57));
+}
+
+/// 元ファイルの読み出しを数える ByteSource（`read_range` を通ったかを確かめる）。
+struct CountingSource {
+    bytes: Vec<u8>,
+    reads: std::sync::Mutex<Vec<Range<usize>>>,
+}
+
+impl ByteSource for CountingSource {
+    fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+    fn read_range(&self, range: Range<usize>, visit: &mut dyn FnMut(&[u8])) {
+        self.reads.lock().unwrap().push(range.clone());
+        visit(&self.bytes[range]);
+    }
+}
+
+#[test]
+fn read_chunks_reads_original_pieces_through_the_source_in_coalesced_ranges() {
+    let content = "abc\nあいう\n".repeat(30_000).into_bytes(); // 数百 KB（複数ピース）
+    let len = content.len();
+    let source = Arc::new(CountingSource { bytes: content.clone(), reads: Default::default() });
+    let mut add = AddBuffer::new();
+    let text = Text::from_source(source.clone(), 0..len).insert(10, "挿入", &mut add).delete(20..24);
+    let mut streamed = Vec::new();
+    text.read_chunks(0..text.len(), &mut |chunk| streamed.extend_from_slice(chunk));
+    assert_eq!(String::from_utf8(streamed).unwrap(), content_of(&text));
+    let reads = std::mem::take(&mut *source.reads.lock().unwrap());
+    // 挿入の前・挿入と削除の間・削除の後の3区間。削除の後は複数のピースだが1回で読む。
+    assert_eq!(reads, [0..10, 10..14, 18..len]);
+    let mut partial = Vec::new();
+    text.read_chunks(4..13, &mut |chunk| partial.extend_from_slice(chunk));
+    assert_eq!(String::from_utf8(partial).unwrap(), text.slice_to_string(4..13));
+}
+
+fn content_of(text: &Text) -> String {
+    text.slice_to_string(0..text.len())
 }
 
 proptest! {
@@ -182,7 +270,10 @@ proptest! {
             let u = model[..i].encode_utf16().count();
             prop_assert_eq!(t.offset_to_utf16(i), u);
             if !inside_crlf {
-                prop_assert_eq!(t.char_count(0..i), model[..i].replace("\r\n", "\n").chars().count());
+                let before = model[..i].replace("\r\n", "\n");
+                prop_assert_eq!(t.char_count(0..i), before.chars().count());
+                let wide = before.chars().filter(|c| c.len_utf8() >= 3).count();
+                prop_assert_eq!(t.char_counts(0..i), (before.chars().count(), wide));
             }
             prop_assert_eq!(t.utf16_to_offset(u), i);
         }
