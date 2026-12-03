@@ -1,0 +1,23 @@
+[package]
+name = "ed-mac"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+objc2.workspace = true
+objc2-foundation = { workspace = true, features = ["std", "NSArray", "NSAttributedString", "NSGeometry", "NSObject", "NSRange", "NSString", "NSValue"] }
+objc2-app-kit = { workspace = true, features = ["std", "objc2-core-foundation", "objc2-quartz-core", "NSApplication", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSTextInputClient", "NSTextInputContext", "NSView", "NSWindow"] }
+objc2-metal = { workspace = true, features = ["std", "block2", "dispatch2", "objc2-core-foundation", "MTLAllocation", "MTLBuffer", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice", "MTLDrawable", "MTLLibrary", "MTLPixelFormat", "MTLRenderCommandEncoder", "MTLRenderPass", "MTLRenderPipeline", "MTLResource", "MTLTexture", "MTLTypes"] }
+objc2-quartz-core = { workspace = true, features = ["std", "objc2-core-foundation", "objc2-metal", "CALayer", "CAMetalLayer"] }
+objc2-core-text = { workspace = true, features = ["std", "objc2-core-graphics", "CTFont", "CTFontDescriptor", "CTFontTraits", "CTLine", "CTRun", "CTStringAttributes"] }
+objc2-core-foundation = { workspace = true, features = ["std", "CFArray", "CFAttributedString", "CFCGTypes", "CFDictionary", "CFString"] }
+objc2-core-graphics = { workspace = true, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGFont", "CGImage"] }
+block2.workspace = true
+dispatch2 = { workspace = true, features = ["std", "alloc", "block2"] }
+libc.workspace = true
