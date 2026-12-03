@@ -10,3 +10,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+ed-core.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+ed-io.workspace = true
+
+[[bench]]
+name = "search"
+harness = false

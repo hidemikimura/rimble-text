@@ -179,6 +179,13 @@ impl EditorView {
     }
 
     pub(crate) fn undo_redo(&self, undo: bool) {
+        // 検索バーの入力欄にいる時は、その入力欄の Undo（ウィンドウの undoManager）に任せる。
+        if !self.has_focus() {
+            if let Some(manager) = self.window().and_then(|w| w.undoManager()) {
+                if undo { manager.undo() } else { manager.redo() }
+            }
+            return;
+        }
         self.cancel_composition();
         let changed = {
             let mut state = self.ivars().state.borrow_mut();

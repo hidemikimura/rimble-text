@@ -92,7 +92,8 @@ impl Buffer {
         self.add.total_len()
     }
 
-    /// 文書全体を、ワーカーで作った `text`（`Text::from_added(segment, base)`）に置き換える（1回の Undo で戻る）。
+    /// 文書全体を、ワーカーで作った `text` に置き換える（1回の Undo で戻る）。`text` の追記部分は
+    /// 通し位置 `base` に置いた `segment` を指すこと（`Text::from_added` や `Text::replace_ranges` で作る）。
     /// 依頼した後に編集があって `base` が食い違っていたら何もせず false を返す。
     pub fn replace_all(
         &mut self,
@@ -102,7 +103,7 @@ impl Buffer {
         selections: &Selections,
         now: Instant,
     ) -> bool {
-        if base != self.add.total_len() || text.len() != segment.len() {
+        if base != self.add.total_len() {
             return false;
         }
         self.add.append_segment(segment);

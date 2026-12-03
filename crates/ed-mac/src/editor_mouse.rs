@@ -27,6 +27,9 @@ impl EditorView {
         }
         self.ivars().state.borrow_mut().unmark_text(Instant::now());
         let point = self.convertPoint_fromView(event.locationInWindow(), None);
+        if self.palette_mouse_down(point) {
+            return;
+        }
         if self.status_bar_mouse_down(point) {
             return;
         }

@@ -10,6 +10,7 @@ use ed_core::{Selection, Text};
 use crate::glyph_atlas::{AtlasError, GlyphAtlas, GlyphKey};
 use crate::ime::{DisplayLine, ImeDocument};
 use crate::long_line;
+use crate::palette::PaletteState;
 use crate::renderer::{Instance, KIND_COLOR_GLYPH, KIND_MASK_GLYPH, KIND_SOLID};
 use crate::scene_chrome;
 use crate::status_bar::STATUS_BAR_HEIGHT;
@@ -37,6 +38,7 @@ pub const TEXT_COLOR: [f32; 4] = [0.86, 0.87, 0.89, 1.0];
 const CARET_COLOR: [f32; 4] = [0.98, 0.80, 0.30, 1.0];
 const CURRENT_LINE_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 0.05];
 const SELECTION_COLOR: [f32; 4] = [0.30, 0.42, 0.62, 0.55];
+const MATCH_COLOR: [f32; 4] = [0.85, 0.65, 0.20, 0.35];
 const UNDERLINE_COLOR: [f32; 4] = [0.86, 0.87, 0.89, 0.9];
 
 /// ビュー全体の配置。
@@ -45,6 +47,8 @@ pub struct Geometry {
     pub width: f64,
     pub height: f64,
     pub gutter_width: f64,
+    /// ステータスバーの上に開いているパネル（検索バー）の高さ。0 なら閉じている。
+    pub panel_height: f64,
 }
 
 impl Geometry {
@@ -52,7 +56,16 @@ impl Geometry {
         let digits = line_count.max(1).ilog10() as usize + 1;
         let gutter_width =
             (digits.max(MIN_GUTTER_DIGITS) as f64 * digit_width + GUTTER_PAD_LEFT + GUTTER_PAD_RIGHT).ceil();
-        Self { width, height, gutter_width }
+        Self { width, height, gutter_width, panel_height: 0.0 }
+    }
+
+    pub fn with_panel(self, panel_height: f64) -> Self {
+        Self { panel_height, ..self }
+    }
+
+    /// パネルの上端（ビュー座標）。
+    pub fn panel_top(&self) -> f64 {
+        (self.height - STATUS_BAR_HEIGHT - self.panel_height).max(0.0)
     }
 
     /// 行内 x = 0（横スクロールなし）のビュー座標。
@@ -62,7 +75,7 @@ impl Geometry {
 
     /// テキスト領域の大きさ（Viewport に渡す）。
     pub fn text_area_size(&self) -> (f64, f64) {
-        ((self.width - self.text_left()).max(0.0), (self.height - TEXT_TOP - STATUS_BAR_HEIGHT).max(0.0))
+        ((self.width - self.text_left()).max(0.0), (self.panel_top() - TEXT_TOP).max(0.0))
     }
 
     pub fn gutter_number_right(&self) -> f64 {
@@ -123,12 +136,20 @@ impl Painter<'_> {
 }
 
 /// フレームを組み立てる。戻り値の2つ目は可視行の最大幅（横スクロールの上限に使う）。
-pub fn build(painter: &mut Painter<'_>, workspace: &Workspace) -> Result<f64, AtlasError> {
+pub fn build(
+    painter: &mut Painter<'_>,
+    workspace: &Workspace,
+    palette: Option<&PaletteState>,
+) -> Result<f64, AtlasError> {
     let tab = workspace.active();
     let content_width = text_area(painter, tab)?;
     scene_chrome::gutter(painter, tab)?;
     scene_chrome::tab_bar(painter, workspace)?;
+    scene_chrome::panel(painter);
     scene_chrome::status_bar(painter, tab)?;
+    if let Some(palette) = palette {
+        scene_chrome::palette(painter, palette)?;
+    }
     Ok(content_width)
 }
 
@@ -136,15 +157,25 @@ fn text_area(p: &mut Painter<'_>, tab: &Tab) -> Result<f64, AtlasError> {
     let text = tab.document.buffer.text();
     let lines = tab.view.viewport.visible_lines(text.line_count());
     let selections = selections_in(tab, text, &lines);
+    let visible = text.line_start(lines.start)..text.line_start(lines.end);
+    let matches = tab.view.find.as_ref().filter(|r| r.is_fresh(text)).map_or(&[][..], |r| r.overlapping(visible));
+    let marks = Marks { selections: &selections, matches };
     let mut content_width: f64 = 0.0;
     for line in lines {
-        content_width = content_width.max(text_line(p, tab, &selections, line)?);
+        content_width = content_width.max(text_line(p, tab, &marks, line)?);
     }
     Ok(content_width)
 }
 
+/// 可視行にかかる選択範囲と検索の一致。
+struct Marks<'a> {
+    selections: &'a [Selection],
+    matches: &'a [Range<usize>],
+}
+
 /// 1行を描く（長大行は見えている塊だけ）。戻り値は行の幅（長大行は概算）。
-fn text_line(p: &mut Painter<'_>, tab: &Tab, selections: &[Selection], line: usize) -> Result<f64, AtlasError> {
+fn text_line(p: &mut Painter<'_>, tab: &Tab, marks: &Marks<'_>, line: usize) -> Result<f64, AtlasError> {
+    let selections = marks.selections;
     let text = tab.document.buffer.text();
     let viewport = &tab.view.viewport;
     let range = text.line_range(line);
@@ -163,7 +194,7 @@ fn text_line(p: &mut Painter<'_>, tab: &Tab, selections: &[Selection], line: usi
         width = x + layout.x_for_byte(display.text.len());
         let origin_x = p.geometry.text_left() - viewport.scroll_x + x;
         let view = SpanView { display: &display, layout: &layout, span, line: &range, origin_x, top };
-        draw_span(p, tab, selections, &view)?;
+        draw_span(p, tab, marks, &view)?;
     }
     Ok(long_line::estimated_width(text, &range, widths).unwrap_or(width))
 }
@@ -180,8 +211,10 @@ struct SpanView<'a> {
     top: f64,
 }
 
-fn draw_span(p: &mut Painter<'_>, tab: &Tab, selections: &[Selection], v: &SpanView<'_>) -> Result<(), AtlasError> {
-    selection_rects(p, selections, v);
+fn draw_span(p: &mut Painter<'_>, tab: &Tab, marks: &Marks<'_>, v: &SpanView<'_>) -> Result<(), AtlasError> {
+    let selections = marks.selections;
+    range_rects(p, marks.matches.iter().cloned(), MATCH_COLOR, v);
+    range_rects(p, selections.iter().filter(|s| !s.is_empty()).map(Selection::range), SELECTION_COLOR, v);
     p.glyphs(v.layout, v.origin_x, v.top, TEXT_COLOR, f64::INFINITY)?;
     underlines(p, v.layout, v.display, v.origin_x, v.top);
     let primary_head = tab.view.selections.primary().head;
@@ -192,12 +225,11 @@ fn draw_span(p: &mut Painter<'_>, tab: &Tab, selections: &[Selection], v: &SpanV
     Ok(())
 }
 
-/// 塊にかかる選択範囲。行末を越える選択は改行の分だけ右へ伸ばす。
-fn selection_rects(p: &mut Painter<'_>, selections: &[Selection], v: &SpanView<'_>) {
+/// 塊にかかる範囲（選択・検索の一致）を塗る。行末を越える範囲は改行の分だけ右へ伸ばす。
+fn range_rects(p: &mut Painter<'_>, ranges: impl Iterator<Item = Range<usize>>, color: [f32; 4], v: &SpanView<'_>) {
     let span_width = v.layout.x_for_byte(v.display.text.len());
     let newline_width = if v.span.end == v.line.end { p.shaper.line_height / 3.0 } else { 0.0 };
-    for sel in selections.iter().filter(|s| !s.is_empty()) {
-        let r = sel.range();
+    for r in ranges {
         if r.start > v.span.end || r.end <= v.span.start {
             continue;
         }
@@ -207,7 +239,7 @@ fn selection_rects(p: &mut Painter<'_>, selections: &[Selection], v: &SpanView<'
         } else {
             v.layout.x_for_byte(v.display.display_byte(r.end))
         };
-        p.rect(v.origin_x + x0, v.top, x1 - x0, p.shaper.line_height, SELECTION_COLOR);
+        p.rect(v.origin_x + x0, v.top, x1 - x0, p.shaper.line_height, color);
     }
 }
 
@@ -273,5 +305,8 @@ mod tests {
         assert_eq!(small.gutter_width, (3.0 * 8.0 + GUTTER_PAD_LEFT + GUTTER_PAD_RIGHT));
         assert_eq!(large.gutter_width, (6.0 * 8.0 + GUTTER_PAD_LEFT + GUTTER_PAD_RIGHT));
         assert_eq!(small.text_area_size(), (800.0 - small.text_left(), 600.0 - TEXT_TOP - STATUS_BAR_HEIGHT));
+        let with_panel = small.with_panel(60.0);
+        assert_eq!(with_panel.text_area_size().1, 600.0 - TEXT_TOP - STATUS_BAR_HEIGHT - 60.0);
+        assert_eq!(with_panel.panel_top(), 600.0 - STATUS_BAR_HEIGHT - 60.0);
     }
 }

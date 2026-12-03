@@ -19,6 +19,7 @@ pub const DUMP_FRAME_ENV: &str = "RIMBLE_DUMP_FRAME";
 pub const DEMO_MARKED_ENV: &str = "RIMBLE_DEMO_MARKED";
 pub const DEBUG_TYPE_ENV: &str = "RIMBLE_DEBUG_TYPE";
 pub const DEBUG_QUIT_AFTER_ENV: &str = "RIMBLE_DEBUG_QUIT_AFTER_SECS";
+pub const DEBUG_ACTIONS_ENV: &str = "RIMBLE_DEBUG_ACTIONS";
 pub const DEBUG_SAVE_AFTER_ENV: &str = "RIMBLE_DEBUG_SAVE_AFTER_SECS";
 
 const BMP_HEADER_SIZE: u32 = 14 + 40;
@@ -102,6 +103,51 @@ pub fn schedule_debug_actions() {
         unsafe { app.sendAction_to_from(objc2::sel!(saveDocument:), target, None) };
     });
     after_env_secs(DEBUG_QUIT_AFTER_ENV, |app| app.terminate(None));
+    schedule_action_list();
+}
+
+/// `RIMBLE_DEBUG_ACTIONS` の「秒:セレクタ」を順に送る（例 `1:showFindBar:,2:findNext:`）。
+/// `秒:find=文字列`・`秒:regex=文字列`（正規表現モードにする）・`秒:replace=文字列` は検索バーの入力欄に、
+/// `秒:palette=文字列` はコマンドパレットの入力欄に入れる。`秒:palette-enter` はパレットで Enter を押す。キー入力を送れない環境で検索や JSON の動作を確かめる用。
+fn schedule_action_list() {
+    let Ok(list) = std::env::var(DEBUG_ACTIONS_ENV) else { return };
+    for entry in list.split(',') {
+        let Some((secs, action)) = entry.split_once(':') else { continue };
+        let Ok(secs) = secs.trim().parse::<f64>() else { continue };
+        let action = action.trim().to_owned();
+        let when = dispatch2::DispatchTime::try_from(std::time::Duration::from_secs_f64(secs.max(0.0)));
+        let _ = dispatch2::DispatchQueue::main().after(when.unwrap_or(dispatch2::DispatchTime::NOW), move || {
+            send_debug_action(&action);
+        });
+    }
+}
+
+fn send_debug_action(action: &str) {
+    if let Some(query) = action.strip_prefix("palette=") {
+        crate::editor_actions::with_view(|view| view.debug_palette(Some(query)));
+        return;
+    }
+    if action == "palette-enter" {
+        crate::editor_actions::with_view(|view| view.debug_palette(None));
+        return;
+    }
+    for (prefix, field) in [("find=", 0), ("regex=", 1), ("replace=", 2)] {
+        if let Some(value) = action.strip_prefix(prefix) {
+            crate::editor_actions::with_view(|view| view.debug_set_find_field(field, value));
+            return;
+        }
+    }
+    let Some(mtm) = objc2_foundation::MainThreadMarker::new() else { return };
+    let Ok(name) = std::ffi::CString::new(action) else { return };
+    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+    if let Some(window) = app.windows().firstObject() {
+        eprintln!("[debug] window {} action {action}", window.windowNumber());
+    }
+    crate::editor_actions::with_view(|view| {
+        let target: &objc2::runtime::AnyObject = view;
+        // SAFETY: 送るのはエディタビューが実装する、送り手を1つ受け取るアクション（環境変数で指定したもの）。
+        unsafe { app.sendAction_to_from(objc2::runtime::Sel::register(&name), Some(target), None) };
+    });
 }
 
 fn after_env_secs(env: &str, action: fn(&objc2_app_kit::NSApplication)) {

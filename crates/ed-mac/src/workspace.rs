@@ -18,6 +18,13 @@ const UNTITLED: &str = "無題";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TabId(u64);
 
+#[cfg(test)]
+impl TabId {
+    pub fn for_tests(id: u64) -> Self {
+        Self(id)
+    }
+}
+
 pub struct Document {
     pub buffer: Buffer,
     pub path: Option<PathBuf>,
@@ -100,6 +107,8 @@ pub struct View {
     pub marked: Option<MarkedText>,
     /// ステータスバーの「パスをコピー」を押した時刻（しばらく「コピーしました」と出す）。
     pub path_copied_at: Option<std::time::Instant>,
+    /// 検索バーを開いている間の、このタブの検索結果。
+    pub find: Option<crate::find::FindResults>,
 }
 
 pub struct Tab {
@@ -370,7 +379,7 @@ impl Workspace {
                 pending_restore: None,
                 restore_requested: false,
             },
-            view: View { selections: Selections::caret(0), viewport, marked: None, path_copied_at: None },
+            view: View { selections: Selections::caret(0), viewport, marked: None, path_copied_at: None, find: None },
         }
     }
 }

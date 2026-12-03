@@ -11,12 +11,14 @@ use objc2_quartz_core::CAMetalLayer;
 
 use crate::commands::{EditCommand, INDENT};
 use crate::editing;
+use crate::find::FindSession;
 use crate::glyph_atlas::{AtlasError, GlyphAtlas};
 use crate::gpu::GpuContext;
 use crate::ime::{DisplayLine, ImeDocument, MarkedText};
 use crate::long_line;
 use crate::metrics::CoreTextMetrics;
 use crate::motion::{self, MoveContext};
+use crate::palette::PaletteState;
 use crate::renderer::Renderer;
 use crate::scene::{self, BACKGROUND, Geometry, Painter, TEXT_TOP};
 use crate::signpost;
@@ -38,6 +40,12 @@ pub struct EditorState {
     startup: Option<StartupClock>,
     /// キー入力から描画までの区間（Instruments で入力遅延を見る）。
     input_latency: Option<signpost::Interval>,
+    /// ステータスバーの上に開いているパネル（検索バー）の高さ。
+    panel_height: f64,
+    /// 検索バーの状態（ウィンドウで1つ。結果はタブごとに `View::find`）。
+    pub find: FindSession,
+    /// 開いているコマンドパレット。
+    pub palette: Option<PaletteState>,
 }
 
 impl EditorState {
@@ -63,6 +71,9 @@ impl EditorState {
             content_width: 0.0,
             startup: Some(startup),
             input_latency: None,
+            panel_height: 0.0,
+            find: FindSession::default(),
+            palette: None,
         }
     }
 
@@ -73,6 +84,7 @@ impl EditorState {
     pub fn geometry(&self) -> Geometry {
         let lines = self.workspace.active().document.buffer.text().line_count();
         Geometry::new(self.view_size.width, self.view_size.height, lines, self.digit_width)
+            .with_panel(self.panel_height)
     }
 
     pub fn set_view_size(&mut self, size: CGSize) {
@@ -84,6 +96,12 @@ impl EditorState {
     fn sync_viewports(&mut self) {
         let (width, height) = self.geometry().text_area_size();
         self.workspace.set_view_size(width, height);
+    }
+
+    /// 検索バーを開閉した時。テキスト領域の高さが変わる。
+    pub fn set_panel_height(&mut self, height: f64) {
+        self.panel_height = height;
+        self.sync_viewports();
     }
 
     pub fn set_scale(&mut self, scale: f64) {
@@ -291,21 +309,16 @@ impl EditorState {
         let _frame = signpost::interval(c"frame");
         self.sync_viewports();
         let scale = self.scale;
+        let geometry = self.geometry();
         let first = self.startup.is_some();
         let renderer = self.renderer.get_or_insert_with(|| Renderer::new(GpuContext::new(), layer.clone(), scale));
         if first {
             mark(c"renderer ready");
         }
-        let geometry = Geometry::new(
-            self.view_size.width,
-            self.view_size.height,
-            self.workspace.active().document.buffer.text().line_count(),
-            self.digit_width,
-        );
-        let (shaper, workspace) = (&mut self.shaper, &self.workspace);
+        let (shaper, workspace, palette) = (&mut self.shaper, &self.workspace, self.palette.as_ref());
         let mut build = |atlas: &mut GlyphAtlas| {
             let mut painter = Painter { out: Vec::new(), shaper: &mut *shaper, atlas, scale, geometry };
-            scene::build(&mut painter, workspace).map(|width| (painter.out, width))
+            scene::build(&mut painter, workspace, palette).map(|width| (painter.out, width))
         };
         let (instances, width) = match build(&mut renderer.atlas) {
             Ok(frame) => frame,

@@ -10,16 +10,22 @@ use std::time::Instant;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, Sel};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
-use objc2_app_kit::{NSEvent, NSMenuItem, NSResponder, NSTextInputClient, NSView, NSViewLayerContentsRedrawPolicy};
+use objc2_app_kit::{
+    NSControl, NSControlTextEditingDelegate, NSEvent, NSMenuItem, NSResponder, NSTextFieldDelegate, NSTextInputClient,
+    NSTextView, NSView, NSViewLayerContentsRedrawPolicy,
+};
 use objc2_foundation::{
-    NSArray, NSAttributedString, NSAttributedStringKey, NSNotFound, NSPoint, NSRange, NSRangePointer, NSRect, NSSize,
-    NSString,
+    NSArray, NSAttributedString, NSAttributedStringKey, NSNotFound, NSNotification, NSPoint, NSRange, NSRangePointer,
+    NSRect, NSSize, NSString,
 };
 use objc2_quartz_core::{CALayer, CAMetalLayer};
 
 use crate::commands;
+use crate::compute_worker::ComputeWorker;
 use crate::editor_mouse::Drag;
 use crate::editor_state::EditorState;
+use crate::find::FindAction;
+use crate::find_bar::FindBar;
 use crate::io_worker::IoWorker;
 use crate::startup::StartupClock;
 
@@ -30,6 +36,13 @@ pub struct EditorIvars {
     redraw_pending: Cell<bool>,
     /// I/O スレッド（最初に使う時に起こす）。
     pub(crate) io: OnceCell<IoWorker>,
+    /// 計算用スレッド（JSON・検索。最初に使う時に起こす）。
+    pub(crate) compute: OnceCell<ComputeWorker>,
+    /// 検索バー（最初に開く時に作る）。
+    pub(crate) find_bar: OnceCell<FindBar>,
+    /// コマンドパレットの入力欄（最初に開く時に作る）と、開いている間の候補のメニュー項目。
+    pub(crate) palette_field: OnceCell<Retained<objc2_app_kit::NSTextField>>,
+    pub(crate) palette_items: RefCell<Vec<Retained<NSMenuItem>>>,
     pub(crate) drag: Cell<Option<Drag>>,
     /// ウィンドウに最後に設定したタイトルと未保存の印（変わった時だけ設定し直す）。
     window_title: RefCell<(String, bool)>,
@@ -106,6 +119,8 @@ define_class!(
             // SAFETY: スーパークラスの同名メソッドを同じ引数で呼ぶ。
             let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
             self.ivars().state.borrow_mut().set_view_size(size);
+            self.place_find_bar();
+            self.place_palette();
             self.request_redraw();
         }
 
@@ -250,12 +265,112 @@ define_class!(
             self.validate_menu_item(item)
         }
 
+        #[unsafe(method(showFindBar:))]
+        fn show_find_bar_action(&self, _sender: Option<&AnyObject>) {
+            self.show_find_bar(false);
+        }
+
+        #[unsafe(method(showReplaceBar:))]
+        fn show_replace_bar_action(&self, _sender: Option<&AnyObject>) {
+            self.show_find_bar(true);
+        }
+
+        #[unsafe(method(closeFindBar:))]
+        fn close_find_bar_action(&self, _sender: Option<&AnyObject>) {
+            self.close_find_bar();
+        }
+
+        #[unsafe(method(findNext:))]
+        fn find_next_action(&self, _sender: Option<&AnyObject>) {
+            self.find_step(FindAction::Next);
+        }
+
+        #[unsafe(method(findPrevious:))]
+        fn find_previous_action(&self, _sender: Option<&AnyObject>) {
+            self.find_step(FindAction::Previous);
+        }
+
+        #[unsafe(method(selectAllMatches:))]
+        fn select_all_matches_action(&self, _sender: Option<&AnyObject>) {
+            self.find_step(FindAction::SelectAll);
+        }
+
+        #[unsafe(method(useSelectionForFind:))]
+        fn use_selection_for_find_action(&self, _sender: Option<&AnyObject>) {
+            self.use_selection_for_find();
+        }
+
+        #[unsafe(method(replaceNext:))]
+        fn replace_next_action(&self, _sender: Option<&AnyObject>) {
+            self.replace_next();
+        }
+
+        #[unsafe(method(replaceAllMatches:))]
+        fn replace_all_matches_action(&self, _sender: Option<&AnyObject>) {
+            self.replace_all_matches();
+        }
+
+        #[unsafe(method(findOptionChanged:))]
+        fn find_option_changed_action(&self, _sender: Option<&AnyObject>) {
+            self.find_query_changed();
+        }
+
+        #[unsafe(method(showCommandPalette:))]
+        fn show_command_palette_action(&self, _sender: Option<&AnyObject>) {
+            self.show_command_palette();
+        }
+
+        #[unsafe(method(formatJson:))]
+        fn format_json_action(&self, _sender: Option<&AnyObject>) {
+            self.format_json(ed_json::Style::Pretty);
+        }
+
+        #[unsafe(method(minifyJson:))]
+        fn minify_json_action(&self, _sender: Option<&AnyObject>) {
+            self.format_json(ed_json::Style::Minify);
+        }
+
         /// Cmd+1〜9。メニュー項目の tag が番号（9 は最後のタブ）。
         #[unsafe(method(selectTabByNumber:))]
         fn select_tab_by_number_action(&self, sender: Option<&AnyObject>) {
             self.select_tab_number(menu_tag(sender).unwrap_or(1));
         }
     }
+
+    // SAFETY: 各メソッドのシグネチャはプロトコル定義と一致する。
+    // SAFETY: 各メソッドのシグネチャはプロトコル定義と一致する。
+    unsafe impl NSControlTextEditingDelegate for EditorView {
+        /// 検索バーの入力欄の文字が変わった。
+        #[unsafe(method(controlTextDidChange:))]
+        fn control_text_did_change(&self, notification: &NSNotification) {
+            if self.palette_sent(notification) {
+                self.palette_query_changed();
+            } else {
+                self.find_query_changed();
+            }
+        }
+
+        /// パレットの入力欄から離れたら（他をクリックした時など）閉じる。
+        #[unsafe(method(controlTextDidEndEditing:))]
+        fn control_text_did_end_editing(&self, notification: &NSNotification) {
+            if self.palette_sent(notification) {
+                self.close_palette(false);
+            }
+        }
+
+        /// 検索バーの入力欄での Enter・Esc。
+        #[unsafe(method(control:textView:doCommandBySelector:))]
+        fn control_do_command(&self, control: &NSControl, _text_view: &NSTextView, command: Sel) -> bool {
+            if self.is_palette_field(control) {
+                self.palette_command(command)
+            } else {
+                self.find_field_command(control, command)
+            }
+        }
+    }
+
+    // SAFETY: NSControlTextEditingDelegate の他に要るメソッドはない（すべて任意）。
+    unsafe impl NSTextFieldDelegate for EditorView {}
 
     // SAFETY: 各メソッドのシグネチャはプロトコル定義と一致する。
     unsafe impl NSTextInputClient for EditorView {
@@ -350,6 +465,10 @@ impl EditorView {
             metal_layer: OnceCell::new(),
             redraw_pending: Cell::new(false),
             io: OnceCell::new(),
+            compute: OnceCell::new(),
+            find_bar: OnceCell::new(),
+            palette_field: OnceCell::new(),
+            palette_items: RefCell::new(Vec::new()),
             drag: Cell::new(None),
             window_title: RefCell::new((String::new(), false)),
             session_write_pending: Cell::new(false),
@@ -413,6 +532,7 @@ impl EditorView {
             context.invalidateCharacterCoordinates();
         }
         self.restore_active_if_pending();
+        self.refresh_search();
         self.sync_window_title();
         self.request_redraw();
         self.schedule_persistence();
@@ -444,7 +564,19 @@ impl EditorView {
             }
             state.apply(command, Instant::now())
         };
+        if command == commands::EditCommand::SingleCaret && self.find_bar_visible() {
+            self.close_find_bar();
+        }
         self.after_change(reveal);
+    }
+}
+
+impl EditorView {
+    /// 通知を送ったのがパレットの入力欄か。
+    fn palette_sent(&self, notification: &NSNotification) -> bool {
+        let sender = notification.object();
+        let sender = sender.as_deref().and_then(|object| object.downcast_ref::<NSControl>());
+        sender.is_some_and(|control| self.is_palette_field(control))
     }
 }
 

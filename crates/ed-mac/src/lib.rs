@@ -4,6 +4,7 @@
 
 mod app;
 mod commands;
+mod compute_worker;
 mod dialogs;
 mod editing;
 mod editor_actions;
@@ -11,16 +12,23 @@ mod editor_mouse;
 mod editor_state;
 mod editor_view;
 mod encoding_actions;
+mod find;
+mod find_actions;
+mod find_bar;
 #[cfg(debug_assertions)]
 mod frame_dump;
 mod glyph_atlas;
 mod gpu;
 mod ime;
 mod io_worker;
+mod json_actions;
+mod json_format;
 mod long_line;
 mod menu;
 mod metrics;
 mod motion;
+mod palette;
+mod palette_actions;
 mod pasteboard;
 mod persistence;
 mod renderer;

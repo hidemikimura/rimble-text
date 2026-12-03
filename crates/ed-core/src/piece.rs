@@ -59,6 +59,19 @@ impl Source {
         }
     }
 
+    /// `range` の集計。元ファイルは `read_range`（pread）で読む（すべて置換などで多くのピースを切っても、
+    /// mmap のページを常駐させない）。
+    fn summarize(&self, range: Range<usize>) -> TextSummary {
+        match self {
+            Source::Original(source) => {
+                let mut bytes = Vec::with_capacity(range.len());
+                source.read_range(range, &mut |chunk| bytes.extend_from_slice(chunk));
+                TextSummary::of(&bytes)
+            }
+            Source::Added { segment, .. } => TextSummary::of(&segment[range]),
+        }
+    }
+
     /// 2つのうち長い方（追記セグメントは長い方が短い方を前方に含む）。
     fn longer(self, other: Source) -> Source {
         if other.bytes().len() > self.bytes().len() { other } else { self }
@@ -98,7 +111,7 @@ pub struct Piece {
 
 impl Piece {
     pub fn new(source: Source, range: Range<usize>) -> Self {
-        let summary = TextSummary::of(&source.bytes()[range.clone()]);
+        let summary = source.summarize(range.clone());
         Self { source, range, summary }
     }
 

@@ -152,6 +152,24 @@ fn piece_refs_rebuild_from_an_indexed_original_without_rescanning() {
     assert!(Text::from_piece_refs_indexed(&outside, &saved, add_file).is_none());
 }
 
+#[test]
+fn replace_ranges_splices_a_worker_segment_in_one_pass() {
+    let original = "foo bar foo\r\nあfoo".repeat(MAX_PIECE_LEN / 8);
+    let source: Arc<dyn ByteSource> = Arc::new(original.clone().into_bytes());
+    let t = Text::from_source(source, 0..original.len());
+    let ranges: Vec<Range<usize>> = original.match_indices("foo").map(|(i, m)| i..i + m.len()).collect();
+    let segment: Arc<[u8]> = Arc::from("置換".repeat(ranges.len()).into_bytes());
+    let base = 7;
+    let replacements: Vec<(Range<usize>, Range<usize>)> =
+        ranges.iter().enumerate().map(|(i, r)| (r.clone(), i * 6..i * 6 + 6)).collect();
+    let replaced = t.replace_ranges(&replacements, Arc::clone(&segment), base);
+    assert_eq!(content(&replaced), original.replace("foo", "置換"));
+    assert_eq!(replaced.summary(), Text::from_str(&content(&replaced), &mut AddBuffer::new()).summary());
+    assert_eq!(content(&t), original, "the original snapshot is unchanged");
+    let refs = replaced.piece_refs();
+    assert!(refs.iter().any(|r| r.origin == PieceOrigin::Added && r.start >= base), "segment pieces sit at base");
+}
+
 #[derive(Clone, Debug)]
 enum Op {
     Insert(usize, String),
@@ -212,6 +230,8 @@ fn read_chunks_reads_original_pieces_through_the_source_in_coalesced_ranges() {
     let source = Arc::new(CountingSource { bytes: content.clone(), reads: Default::default() });
     let mut add = AddBuffer::new();
     let text = Text::from_source(source.clone(), 0..len).insert(10, "挿入", &mut add).delete(20..24);
+    // ピースを作る時の集計の読み込みは数えない（ここで見るのは read_chunks の読み方）。
+    source.reads.lock().unwrap().clear();
     let mut streamed = Vec::new();
     text.read_chunks(0..text.len(), &mut |chunk| streamed.extend_from_slice(chunk));
     assert_eq!(String::from_utf8(streamed).unwrap(), content_of(&text));

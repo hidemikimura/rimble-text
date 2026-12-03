@@ -1,6 +1,7 @@
 //! 行番号の溝・タブバー・ステータスバーの描画。
 
 use crate::glyph_atlas::AtlasError;
+use crate::palette::{MAX_ROWS, PaletteLayout, PaletteState};
 use crate::scene::{Painter, TEXT_COLOR, TEXT_TOP};
 use crate::status_bar::{self, LOSSY_LABEL, STATUS_BAR_HEIGHT, StatusItem};
 use crate::tab_bar::{self, CLOSE_SIZE, NEW_TAB_WIDTH, TAB_BAR_HEIGHT, TAB_INSET_Y, TITLE_LEFT, TabSlot};
@@ -80,6 +81,16 @@ fn new_tab_button(p: &mut Painter<'_>, slots: &[TabSlot]) -> Result<(), AtlasErr
     p.glyphs(&layout, x + (NEW_TAB_WIDTH - width) / 2.0, top, INACTIVE_TITLE_COLOR, f64::INFINITY)
 }
 
+/// ステータスバーの上のパネル（検索バー）の背景。部品は AppKit のビューが上に重なる。
+pub fn panel(p: &mut Painter<'_>) {
+    if p.geometry.panel_height <= 0.0 {
+        return;
+    }
+    let top = p.geometry.panel_top();
+    p.rect(0.0, top, p.geometry.width, p.geometry.panel_height, STATUS_BAR_COLOR);
+    p.rect(0.0, top, p.geometry.width, 1.0, SEPARATOR_COLOR);
+}
+
 /// ステータスバー（不透明）。左端にカーソル位置か選択の文字数、右詰めの項目は各枠の中央に文字列を置く。
 pub fn status_bar(p: &mut Painter<'_>, tab: &Tab) -> Result<(), AtlasError> {
     let top = status_bar::top(p.geometry.height);
@@ -108,6 +119,40 @@ pub fn status_bar(p: &mut Painter<'_>, tab: &Tab) -> Result<(), AtlasError> {
         let layout = p.shaper.layout(&label);
         let width = layout.x_for_byte(label.len()).min(slot.width);
         p.glyphs(&layout, slot.x + (slot.width - width) / 2.0, text_top, color, slot.width)?;
+    }
+    Ok(())
+}
+
+const PALETTE_COLOR: [f32; 4] = [0.17, 0.18, 0.21, 1.0];
+const PALETTE_BORDER_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.7];
+const PALETTE_SELECTED_COLOR: [f32; 4] = [0.30, 0.42, 0.62, 0.75];
+/// 候補の文字の左右の余白と、名前とキーの間隔。
+const ROW_TEXT_PAD: f64 = 12.0;
+const SHORTCUT_GAP: f64 = 16.0;
+
+/// コマンドパレットの背景と候補の一覧（入力欄は AppKit の部品が上に重なる）。いちばん上に積む。
+pub fn palette(p: &mut Painter<'_>, state: &PaletteState) -> Result<(), AtlasError> {
+    let layout = PaletteLayout::new(p.geometry.width, TEXT_TOP, p.shaper.line_height);
+    let items = state.visible();
+    let first = state.first_row();
+    let shown = &items[first.min(items.len())..(first + MAX_ROWS).min(items.len())];
+    let height = layout.height(shown.len());
+    p.rect(layout.x - 1.0, layout.top - 1.0, layout.width + 2.0, height + 2.0, PALETTE_BORDER_COLOR);
+    p.rect(layout.x, layout.top, layout.width, height, PALETTE_COLOR);
+    let selected = state.selected();
+    for (row, item) in shown.iter().enumerate() {
+        let top = layout.rows_top() + row as f64 * layout.row_height;
+        if selected == Some(first + row) {
+            p.rect(layout.x, top, layout.width, layout.row_height, PALETTE_SELECTED_COLOR);
+        }
+        let text_top = top + (layout.row_height - p.shaper.line_height) / 2.0;
+        let shortcut = p.shaper.layout(&item.shortcut);
+        let shortcut_width = shortcut.x_for_byte(item.shortcut.len());
+        let right = layout.x + layout.width - ROW_TEXT_PAD;
+        p.glyphs(&shortcut, right - shortcut_width, text_top, INACTIVE_TITLE_COLOR, f64::INFINITY)?;
+        let title = p.shaper.layout(&item.title);
+        let room = (right - shortcut_width - SHORTCUT_GAP - (layout.x + ROW_TEXT_PAD)).max(0.0);
+        p.glyphs(&title, layout.x + ROW_TEXT_PAD, text_top, TEXT_COLOR, room)?;
     }
     Ok(())
 }

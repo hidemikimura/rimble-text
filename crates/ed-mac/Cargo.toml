@@ -11,8 +11,8 @@ workspace = true
 
 [dependencies]
 objc2.workspace = true
-objc2-foundation = { workspace = true, features = ["std", "NSArray", "NSNotification", "NSURL", "NSAttributedString", "NSGeometry", "NSObject", "NSRange", "NSString", "NSValue"] }
-objc2-app-kit = { workspace = true, features = ["std", "objc2-core-foundation", "objc2-quartz-core", "NSAlert", "NSApplication", "NSButton", "NSCell", "NSControl", "NSEvent", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSSavePanel", "NSGraphics", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSTextInputClient", "NSTextInputContext", "NSView", "NSWindow"] }
+objc2-foundation = { workspace = true, features = ["std", "NSArray", "NSNotification", "NSUndoManager", "NSURL", "NSAttributedString", "NSGeometry", "NSObject", "NSRange", "NSString", "NSValue"] }
+objc2-app-kit = { workspace = true, features = ["std", "objc2-core-foundation", "objc2-quartz-core", "NSAlert", "NSApplication", "NSButton", "NSCell", "NSControl", "NSEvent", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSSavePanel", "NSGraphics", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSTextInputClient", "NSTextInputContext", "NSView", "NSWindow", "NSTextField", "NSFont", "NSAppearance", "NSText", "NSTextView", "NSColor", "NSParagraphStyle", "NSButtonCell"] }
 objc2-metal = { workspace = true, features = ["std", "block2", "dispatch2", "objc2-core-foundation", "MTLAllocation", "MTLBuffer", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice", "MTLDrawable", "MTLLibrary", "MTLPixelFormat", "MTLRenderCommandEncoder", "MTLRenderPass", "MTLRenderPipeline", "MTLResource", "MTLTexture", "MTLTypes"] }
 objc2-quartz-core = { workspace = true, features = ["std", "objc2-core-foundation", "objc2-metal", "CALayer", "CAMetalLayer"] }
 objc2-core-text = { workspace = true, features = ["std", "objc2-core-graphics", "CTFont", "CTFontDescriptor", "CTFontTraits", "CTLine", "CTParagraphStyle", "CTRun", "CTStringAttributes"] }
@@ -24,3 +24,5 @@ libc.workspace = true
 ed-core.workspace = true
 ed-io.workspace = true
 crossbeam-channel.workspace = true
+ed-json.workspace = true
+ed-search.workspace = true

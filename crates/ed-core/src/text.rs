@@ -112,6 +112,25 @@ impl Text {
         Some(Self { root: tree::build(pieces) })
     }
 
+    /// 重ならない区間 `replacements`（文書内の区間 → `segment` 内の区間、文書の先頭から順）をまとめて置き換える。
+    /// `segment` は追記バッファの通し位置 `base` に置く内容（ワーカーで作る。すべて置換など）。
+    /// 1回の走査で組み直すので、置換の数が多くても O(ピース数 + 置換数)。区間は文字の境界であること。
+    pub fn replace_ranges(&self, replacements: &[(Range<usize>, Range<usize>)], segment: Arc<[u8]>, base: u64) -> Text {
+        let added = Source::Added { segment, base };
+        let mut pieces = Vec::new();
+        let keep = |range: Range<usize>, pieces: &mut Vec<Piece>| {
+            tree::for_each_piece_in(&self.root, range, &mut |piece, sub| pieces.push(piece.slice(sub)));
+        };
+        let mut at = 0;
+        for (range, inserted) in replacements {
+            keep(at..range.start, &mut pieces);
+            pieces.extend(split_into_pieces(&added, inserted.clone()));
+            at = range.end;
+        }
+        keep(at..self.len(), &mut pieces);
+        Self { root: tree::build(pieces) }
+    }
+
     pub fn len(&self) -> usize {
         self.root.len()
     }

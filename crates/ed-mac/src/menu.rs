@@ -21,6 +21,16 @@ fn cmd_shift() -> NSEventModifierFlags {
     NSEventModifierFlags::Command | NSEventModifierFlags::Shift
 }
 
+fn cmd_option() -> NSEventModifierFlags {
+    NSEventModifierFlags::Command | NSEventModifierFlags::Option
+}
+
+fn cmd_control() -> NSEventModifierFlags {
+    NSEventModifierFlags::Command | NSEventModifierFlags::Control
+}
+
+const NONE: NSEventModifierFlags = NSEventModifierFlags::empty();
+
 pub fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     let bar = NSMenu::new(mtm);
     let quit = format!("{APP_NAME} を終了");
@@ -54,6 +64,31 @@ pub fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
             ("コピー", sel!(copy:), "c", CMD),
             ("ペースト", sel!(paste:), "v", CMD),
             ("すべてを選択", sel!(selectAll:), "a", CMD),
+        ],
+    );
+    add_submenu(
+        mtm,
+        &bar,
+        "検索",
+        &[
+            ("検索…", sel!(showFindBar:), "f", CMD),
+            ("置換…", sel!(showReplaceBar:), "f", cmd_option()),
+            ("次を検索", sel!(findNext:), "g", CMD),
+            ("前を検索", sel!(findPrevious:), "g", cmd_shift()),
+            ("すべての一致を選択", sel!(selectAllMatches:), "g", cmd_control()),
+            ("選択範囲を検索に使う", sel!(useSelectionForFind:), "e", CMD),
+            ("置換して次へ", sel!(replaceNext:), "e", cmd_option()),
+            ("すべて置換", sel!(replaceAllMatches:), "", NONE),
+        ],
+    );
+    add_submenu(
+        mtm,
+        &bar,
+        "ツール",
+        &[
+            ("コマンドパレット…", sel!(showCommandPalette:), "p", cmd_shift()),
+            ("JSON を整形", sel!(formatJson:), "j", cmd_option()),
+            ("JSON を圧縮", sel!(minifyJson:), "", NONE),
         ],
     );
     let window = add_submenu(
