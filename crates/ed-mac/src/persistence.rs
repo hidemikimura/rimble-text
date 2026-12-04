@@ -34,10 +34,12 @@ const CLONE_CAP_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 /// 復元するウィンドウの大きさの下限（壊れた値で極小のウィンドウにしない）。
 const MIN_RESTORED_WINDOW: f64 = 200.0;
 
-fn flush_interval() -> Duration {
+/// 書き出しの間隔。環境変数があればそれを、なければ設定の `session_flush_seconds` を使う。
+fn flush_interval(setting_secs: f64) -> Duration {
     std::env::var(FLUSH_INTERVAL_ENV)
         .ok()
         .and_then(|value| value.parse::<f64>().ok())
+        .or(Some(setting_secs))
         .filter(|secs| secs.is_finite() && *secs > 0.0)
         .map_or(DEFAULT_FLUSH_INTERVAL, Duration::from_secs_f64)
 }
@@ -155,9 +157,13 @@ impl EditorView {
                 view.write_session();
             });
         }
-        if !ivars.flush_pending.get() && has_unflushed(&ivars.state.borrow().workspace) {
+        let (unflushed, setting_secs) = {
+            let state = ivars.state.borrow();
+            (has_unflushed(&state.workspace), state.settings.session_flush_seconds)
+        };
+        if !ivars.flush_pending.get() && unflushed {
             ivars.flush_pending.set(true);
-            after(flush_interval(), |view| {
+            after(flush_interval(setting_secs), |view| {
                 view.ivars().flush_pending.set(false);
                 view.flush_all(false);
             });

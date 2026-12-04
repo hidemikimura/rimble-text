@@ -2,22 +2,26 @@
 
 use std::time::Instant;
 
-use ed_core::{Selection, Selections, Text, next_word_end, prev_word_start};
+use std::ops::Range;
+
+use ed_core::{Selection, Selections, Text};
 use objc2::DefinedClass;
 use objc2_app_kit::{NSEvent, NSEventModifierFlags};
 use objc2_foundation::NSPoint;
 
 use crate::editor_view::EditorView;
-use crate::long_line;
+use crate::multi_cursor::word_range;
 use crate::tab_bar::{self, TAB_BAR_HEIGHT, TabHit};
 
 /// ドラッグ中の対象。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Drag {
     /// タブを並べ替え中（今の位置）。
     Tab(usize),
     /// テキストを選択中（選択の起点）。
     Text { anchor: usize },
+    /// 矩形選択中（⌥ドラッグ。起点の行と行頭からの x）。
+    Column { line: usize, x: f64 },
 }
 
 impl EditorView {
@@ -38,6 +42,10 @@ impl EditorView {
             return;
         }
         let flags = event.modifierFlags();
+        if flags.contains(NSEventModifierFlags::Option) {
+            self.begin_column_selection(point);
+            return;
+        }
         let extend = flags.contains(NSEventModifierFlags::Shift);
         let add = flags.contains(NSEventModifierFlags::Command);
         let clicks = event.clickCount();
@@ -56,10 +64,7 @@ impl EditorView {
             let (selections, anchor) = if extend {
                 (Selections::single(Selection::new(primary.anchor, offset)), primary.anchor)
             } else if add {
-                let mut items: Vec<Selection> = tab.view.selections.iter().copied().collect();
-                items.push(Selection::new(unit.start, unit.end));
-                let primary = items.len() - 1;
-                (Selections::from_vec(items, primary), unit.start)
+                (add_or_remove(&tab.view.selections, unit.clone(), clicks), unit.start)
             } else {
                 (Selections::single(Selection::new(unit.start, unit.end)), unit.start)
             };
@@ -102,6 +107,7 @@ impl EditorView {
                 }
                 self.after_change(true);
             }
+            Some(Drag::Column { line, x }) => self.update_column_selection((line, x), point),
             None => {}
         }
     }
@@ -133,20 +139,23 @@ impl EditorView {
     }
 }
 
-/// ダブルクリックで選ぶ単語の範囲。単語の外なら空の範囲。
-fn word_range(text: &Text, offset: usize) -> std::ops::Range<usize> {
-    let line = text.line_range(text.line_of_offset(offset));
-    // 長大行でも行全体は読まず、クリック位置の前後だけを見る。
-    let window = long_line::window(text, &line, offset, offset);
-    let content = text.slice_to_string(window.clone());
-    let column = (offset - window.start).min(content.len());
-    let end = next_word_end(&content, column);
-    let start = prev_word_start(&content, end);
-    if start <= column { window.start + start..window.start + end } else { offset..offset }
+/// ⌘クリック: カーソルを足す。複数あるうちの1つをクリックしたらそれを外す（Sublime と同じ）。
+fn add_or_remove(selections: &Selections, unit: Range<usize>, clicks: isize) -> Selections {
+    let hit = selections.iter().position(|s| s.range() == unit || (!s.is_empty() && s.range().contains(&unit.start)));
+    if let (Some(index), true) = (hit, clicks == 1 && selections.len() > 1) {
+        let rest: Vec<Selection> =
+            selections.iter().enumerate().filter(|(i, _)| *i != index).map(|(_, s)| *s).collect();
+        let primary = rest.len() - 1;
+        return Selections::from_vec(rest, primary);
+    }
+    let mut items: Vec<Selection> = selections.iter().copied().collect();
+    items.push(Selection::new(unit.start, unit.end));
+    let primary = items.len() - 1;
+    Selections::from_vec(items, primary)
 }
 
 /// トリプルクリックで選ぶ行（改行を含む）。
-fn line_range_with_break(text: &Text, offset: usize) -> std::ops::Range<usize> {
+fn line_range_with_break(text: &Text, offset: usize) -> Range<usize> {
     let line = text.line_of_offset(offset);
     text.line_start(line)..text.line_start(line + 1)
 }
@@ -157,11 +166,26 @@ mod tests {
     use ed_core::AddBuffer;
 
     #[test]
-    fn double_and_triple_click_ranges() {
+    fn triple_click_ranges() {
         let text = Text::from_str("foo bar\nbaz", &mut AddBuffer::new());
-        assert_eq!(word_range(&text, 5), 4..7);
-        assert_eq!(word_range(&text, 1), 0..3);
         assert_eq!(line_range_with_break(&text, 2), 0..8);
         assert_eq!(line_range_with_break(&text, 9), 8..11);
+    }
+}
+
+#[cfg(test)]
+mod add_tests {
+    use super::*;
+
+    #[test]
+    fn command_click_adds_a_caret_or_removes_the_clicked_one() {
+        let one = Selections::caret(2);
+        let two = add_or_remove(&one, 5..5, 1);
+        assert_eq!(two.len(), 2);
+        assert_eq!(two.primary().head, 5);
+        let back = add_or_remove(&two, 5..5, 1);
+        assert_eq!(back, Selections::caret(2));
+        // 1つしかなければ外さない。
+        assert_eq!(add_or_remove(&one, 2..2, 1), one);
     }
 }

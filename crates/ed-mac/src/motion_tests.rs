@@ -2,7 +2,7 @@ use super::*;
 use ed_core::AddBuffer;
 
 /// テスト用: 1文字 = 10pt、書記素 = Unicode スカラー値。
-struct Mono;
+pub(crate) struct Mono;
 
 impl LineMetrics for Mono {
     fn x_for_byte(&mut self, line: &str, byte: usize) -> f64 {

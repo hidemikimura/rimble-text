@@ -18,6 +18,8 @@ use ed_io::{
     save_text, write_session,
 };
 
+use crate::config_files::ConfigKind;
+use crate::config_io::{self, ConfigLoad};
 use crate::session::BufferFlush;
 use crate::signpost;
 use crate::workspace::TabId;
@@ -75,6 +77,16 @@ pub enum IoRequest {
     ClearJournal {
         id: String,
     },
+    /// 利用者の設定・キーバインドを読み、`reply` へ返してから `ConfigLoaded` を知らせる
+    /// （起動時は最初のフレームの前に受け取れるよう、チャネルで直接受け取る）。
+    LoadConfig {
+        kind: ConfigKind,
+        reply: Sender<ConfigLoad>,
+    },
+    /// ⌘, などで開く前に、既定のファイルを書き出し、利用者のファイルがなければ作る。
+    PrepareConfig {
+        kind: ConfigKind,
+    },
 }
 
 pub struct SessionLoad {
@@ -119,6 +131,10 @@ pub enum IoResponse {
     LineEndingsConverted(ConvertedText),
     /// 起動時のセッションが待ち時間を過ぎてから届いた。
     SessionLoaded,
+    /// `LoadConfig` の結果を `reply` へ送った。
+    ConfigLoaded,
+    /// 開く設定ファイル（既定, 利用者）。
+    ConfigPrepared(Result<(PathBuf, PathBuf), String>),
 }
 
 /// 改行コードを変換した全文。`segment` を追記バッファの `base` から足すと `text` が参照する内容になる。
@@ -245,6 +261,11 @@ impl Worker {
                 let _ = std::fs::remove_file(self.dir.journal_path(&id));
                 None
             }
+            IoRequest::LoadConfig { kind, reply } => {
+                let _span = signpost::interval(c"load config");
+                reply.send(config_io::load(kind)).is_ok().then_some(IoResponse::ConfigLoaded)
+            }
+            IoRequest::PrepareConfig { kind } => Some(IoResponse::ConfigPrepared(config_io::prepare(kind))),
         }
     }
 

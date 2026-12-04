@@ -1,0 +1,24 @@
+// Rimble Text の既定の設定（読み取り専用）。
+// 変えたい項目だけを Settings.jsonc に書いて保存すると、すぐに反映される。
+{
+	// エディタのフォント名（例: "Menlo"）。空ならシステムの等幅フォント。
+	"font_face": "",
+
+	// フォントの大きさ（ポイント、6〜72）。
+	"font_size": 14,
+
+	// タブ1つの幅（空白の数、1〜16）。Tab キーで空白を入れる時もこの数だけ入れる。
+	"tab_size": 4,
+
+	// Tab キーで空白を入れる。false ならタブ文字を入れる。
+	"translate_tabs_to_spaces": true,
+
+	// JSON を整形する時の字下げ1段。"tab" か空白の数（1〜8）。
+	"json_indent": "tab",
+
+	// 未保存の編集をジャーナルへ書き出す間隔（秒、1〜3600）。
+	"session_flush_seconds": 30,
+
+	// 起動時に新しい版があるか確かめる。
+	"check_for_updates": true,
+}

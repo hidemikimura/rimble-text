@@ -34,6 +34,9 @@ impl EditorView {
             ComputeResponse::Replaced { tab, original, base, replaced } => {
                 self.finish_replace_all(tab, original, base, replaced);
             }
+            ComputeResponse::Occurrence { tab, text, found, request } => {
+                self.finish_occurrence(tab, &text, found, request);
+            }
         }
     }
 
@@ -42,13 +45,15 @@ impl EditorView {
         self.cancel_composition();
         let request = {
             let mut state = self.ivars().state.borrow_mut();
-            let Some(tab) = state.editable_tab() else { return };
+            let indent = state.settings.json_indent;
+            let Some(tab) = state.writable_tab() else { return };
             let document = &tab.document;
             let text = document.buffer.text().clone();
+            let ending = document.buffer.line_ending;
             ComputeRequest::Json {
                 tab: tab.id,
                 ranges: json_format::target_ranges(&tab.view.selections, text.len()),
-                options: json_format::options_for(style, document.path.as_deref(), document.buffer.line_ending),
+                options: json_format::options_for(style, document.path.as_deref(), ending, indent),
                 base: document.buffer.next_add_offset(),
                 text,
             }

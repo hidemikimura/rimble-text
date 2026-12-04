@@ -19,12 +19,24 @@ use objc2_core_text::{
 use crate::long_line::CharWidths;
 use crate::utf16::byte_to_utf16;
 
-/// エディタのフォントサイズ（ポイント）。
-pub const FONT_SIZE: f64 = 14.0;
+/// エディタのフォント（設定の `font_face`・`font_size`・`tab_size`）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct FontSpec {
+    /// 空ならシステムの等幅フォント。
+    pub face: String,
+    pub size: f64,
+    /// タブ1つの幅（空白の数）。
+    pub tab_size: usize,
+}
+
+impl Default for FontSpec {
+    fn default() -> Self {
+        let settings = crate::settings::Settings::default();
+        Self { face: settings.font_face, size: settings.font_size, tab_size: settings.tab_size }
+    }
+}
 /// 行の高さ = (ascent + descent + leading) × この係数。
 const LINE_HEIGHT_FACTOR: f64 = 1.25;
-/// タブ1つの幅（空白の数）。設定は M5。
-const TAB_WIDTH: usize = 4;
 /// 行レイアウトキャッシュの上限。超えたら全破棄する（M0 の簡易方式）。
 const LAYOUT_CACHE_LIMIT: usize = 4096;
 
@@ -79,13 +91,32 @@ pub struct Shaper {
     pub cell_width: f64,
     /// 全角1文字（CJK のフォールバックフォント）の幅（ポイント）。
     pub wide_width: f64,
+    /// 指定のフォントが見つからず、システムの等幅フォントにした。
+    pub missing_face: bool,
+}
+
+fn system_fixed_pitch(size: f64) -> CFRetained<CTFont> {
+    // SAFETY: 引数はすべて有効な値。言語 None はシステム言語を意味する。
+    unsafe { CTFont::new_ui_font_for_language(CTFontUIFontType::UserFixedPitch, size, None) }
+        .expect("system fixed-pitch font must exist")
+}
+
+/// 名前（ファミリー名・フルネーム・PostScript 名）で指定したフォント。CoreText は見つからない名前にも
+/// 代わりのフォントを返すので、返ったフォントの名前が指定と合う時だけ使う。
+fn named_font(face: &str, size: f64) -> Option<CFRetained<CTFont>> {
+    let name = CFString::from_str(face);
+    // SAFETY: 名前は有効な CFString。matrix は null（単位行列）。
+    let font = unsafe { CTFont::with_name(&name, size, ptr::null()) };
+    // SAFETY: CTFont は有効。
+    let names = unsafe { [font.family_name(), font.full_name(), font.post_script_name()] };
+    names.iter().any(|n| n.to_string().eq_ignore_ascii_case(face)).then_some(font)
 }
 
 impl Shaper {
-    pub fn new() -> Self {
-        // SAFETY: 引数はすべて有効な値。言語 None はシステム言語を意味する。
-        let font = unsafe { CTFont::new_ui_font_for_language(CTFontUIFontType::UserFixedPitch, FONT_SIZE, None) }
-            .expect("system fixed-pitch font must exist");
+    pub fn new(spec: &FontSpec) -> Self {
+        let named = (!spec.face.is_empty()).then(|| named_font(&spec.face, spec.size)).flatten();
+        let missing_face = !spec.face.is_empty() && named.is_none();
+        let font = named.unwrap_or_else(|| system_fixed_pitch(spec.size));
         // SAFETY: CTFont は有効。
         let (ascent, descent, leading) = unsafe { (font.ascent(), font.descent(), font.leading()) };
         // SAFETY: kCTFontAttributeName は CoreText が提供する静的な CFString。
@@ -101,11 +132,13 @@ impl Shaper {
             baseline: ((line_height - natural_height) / 2.0 + ascent).round(),
             cell_width: 0.0,
             wide_width: 0.0,
+            missing_face,
         };
         shaper.font_id(&font);
-        // タブ幅は空白 TAB_WIDTH 文字分にする（CoreText の既定は 28pt 間隔）。
-        let interval = shaper.shape(&" ".repeat(TAB_WIDTH)).x_for_byte(TAB_WIDTH);
-        shaper.cell_width = interval / TAB_WIDTH as f64;
+        // タブ幅は空白 tab_size 文字分にする（CoreText の既定は 28pt 間隔）。
+        let tab_size = spec.tab_size.max(1);
+        let interval = shaper.shape(&" ".repeat(tab_size)).x_for_byte(tab_size);
+        shaper.cell_width = interval / tab_size as f64;
         shaper.wide_width = shaper.shape("あ").x_for_byte("あ".len());
         let style = tab_paragraph_style(interval);
         // SAFETY: 両キーとも CoreText が提供する静的な CFString。

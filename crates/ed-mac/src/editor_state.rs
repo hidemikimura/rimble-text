@@ -9,7 +9,8 @@ use objc2::rc::Retained;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_quartz_core::CAMetalLayer;
 
-use crate::commands::{EditCommand, INDENT};
+use crate::commands::EditCommand;
+use crate::config_files;
 use crate::editing;
 use crate::find::FindSession;
 use crate::glyph_atlas::{AtlasError, GlyphAtlas};
@@ -21,9 +22,10 @@ use crate::motion::{self, MoveContext};
 use crate::palette::PaletteState;
 use crate::renderer::Renderer;
 use crate::scene::{self, BACKGROUND, Geometry, Painter, TEXT_TOP};
+use crate::settings::Settings;
 use crate::signpost;
 use crate::startup::{StartupClock, mark};
-use crate::text_layout::Shaper;
+use crate::text_layout::{FontSpec, Shaper};
 use crate::workspace::{Tab, Workspace};
 
 pub struct EditorState {
@@ -46,11 +48,17 @@ pub struct EditorState {
     pub find: FindSession,
     /// 開いているコマンドパレット。
     pub palette: Option<PaletteState>,
+    /// 今の設定（起動直後は既定の値。I/O スレッドで読んだら `apply_settings` で差し替える）。
+    pub settings: Settings,
+    /// Tab キーで入れる文字列（設定の `tab_size`・`translate_tabs_to_spaces` から作る）。
+    indent: String,
+    /// ⌘D の「次の出現」の検索待ちと、その間に押された分。
+    pub occurrence: crate::multi_cursor::OccurrenceQueue,
 }
 
 impl EditorState {
     pub fn new(startup: StartupClock) -> Self {
-        let shaper = Shaper::new();
+        let shaper = Shaper::new(&FontSpec::default());
         mark(c"font loaded");
         let digit_width = shaper.cell_width;
         #[allow(unused_mut)]
@@ -74,6 +82,9 @@ impl EditorState {
             panel_height: 0.0,
             find: FindSession::default(),
             palette: None,
+            occurrence: Default::default(),
+            settings: Settings::default(),
+            indent: Settings::default().indent_unit(),
         }
     }
 
@@ -146,7 +157,10 @@ impl EditorState {
 
     /// 編集コマンドを実行する。戻り値はカーソルを見える位置へスクロールすべきか。
     pub fn apply(&mut self, command: EditCommand, now: Instant) -> bool {
-        let Self { workspace, shaper, .. } = self;
+        if command.edits() && self.writable_tab().is_none() {
+            return false;
+        }
+        let Self { workspace, shaper, indent, .. } = self;
         let tab = workspace.active_mut();
         let mut metrics = CoreTextMetrics { shaper };
         match command {
@@ -160,7 +174,7 @@ impl EditorState {
             EditCommand::Delete(motion) => editing::delete(tab, motion, &mut metrics, now),
             EditCommand::DeleteToLineStart => editing::delete_to_line_start(tab, now),
             EditCommand::Newline => editing::insert_newline(tab, now),
-            EditCommand::InsertTab => editing::type_text(tab, INDENT, now),
+            EditCommand::InsertTab => editing::type_text(tab, indent, now),
             EditCommand::SelectAll => tab.view.selections = motion::select_all(tab.document.buffer.text()),
             EditCommand::SingleCaret => {
                 let head = tab.view.selections.primary().head;
@@ -181,10 +195,63 @@ impl EditorState {
         true
     }
 
-    /// 編集可能なアクティブタブ（読み込み中は `None`）。
+    /// 設定を差し替える。フォントが変わったらシェイパーを作り直し、グリフのアトラスと行の高さを合わせる。
+    /// 指定のフォントが見つからなかったら `false`。
+    pub fn apply_settings(&mut self, settings: Settings) -> bool {
+        self.indent = settings.indent_unit();
+        let spec = FontSpec { face: settings.font_face.clone(), size: settings.font_size, tab_size: settings.tab_size };
+        let old = &self.settings;
+        let font_changed = (&old.font_face, old.font_size, old.tab_size) != (&spec.face, spec.size, spec.tab_size);
+        self.settings = settings;
+        if font_changed {
+            self.shaper = Shaper::new(&spec);
+            self.digit_width = self.shaper.cell_width;
+            self.workspace.set_line_height(self.shaper.line_height);
+            if let Some(renderer) = &mut self.renderer {
+                renderer.atlas.reset(self.scale);
+            }
+        }
+        !self.shaper.missing_face
+    }
+
+    /// 選択などを操作できるアクティブタブ（読み込み中は `None`）。
     pub fn editable_tab(&mut self) -> Option<&mut Tab> {
         let tab = self.workspace.active_mut();
         (!tab.document.loading).then_some(tab)
+    }
+
+    /// 書き換えられるアクティブタブ（読み込み中と、既定の設定などの読み取り専用のファイルは `None`）。
+    pub fn writable_tab(&mut self) -> Option<&mut Tab> {
+        let tab = self.editable_tab()?;
+        let read_only = tab.document.path.as_deref().is_some_and(config_files::is_read_only);
+        (!read_only).then_some(tab)
+    }
+
+    /// 編集可能なアクティブタブのビューと、その文書でのカーソル移動の文脈を `f` に渡す（複数カーソルの操作）。
+    pub fn with_motion<R>(
+        &mut self,
+        f: impl FnOnce(&mut crate::workspace::View, &mut MoveContext<'_, CoreTextMetrics<'_>>) -> R,
+    ) -> Option<R> {
+        let Self { workspace, shaper, .. } = self;
+        let tab = workspace.active_mut();
+        if tab.document.loading {
+            return None;
+        }
+        tab.document.buffer.break_undo_group();
+        let text = tab.document.buffer.text().clone();
+        let page_lines = tab.view.viewport.page_lines();
+        let mut metrics = CoreTextMetrics { shaper };
+        let mut ctx = MoveContext { text: &text, metrics: &mut metrics, page_lines };
+        Some(f(&mut tab.view, &mut ctx))
+    }
+
+    /// ビュー座標の点の（行, 行頭からの x）。矩形選択の起点と現在位置に使う。
+    pub fn line_and_x_at_point(&mut self, point: CGPoint) -> (usize, f64) {
+        let left = self.geometry().text_left();
+        let tab = self.workspace.active();
+        let lines = tab.document.buffer.text().line_count();
+        let line = tab.view.viewport.line_at_y(point.y - TEXT_TOP, lines);
+        (line, (point.x - left + tab.view.viewport.scroll_x).max(0.0))
     }
 
     // ---- IME（NSTextInputClient）----
@@ -200,7 +267,7 @@ impl EditorState {
 
     /// 確定文字列の挿入。未確定文字列があればそれを置き換える。
     pub fn insert_text(&mut self, text: &str, replacement: Option<std::ops::Range<usize>>, now: Instant) {
-        let Some(tab) = self.editable_tab() else { return };
+        let Some(tab) = self.writable_tab() else { return };
         if tab.view.marked.take().is_none()
             && let Some(range) = replacement
         {
@@ -217,7 +284,7 @@ impl EditorState {
         replacement: Option<std::ops::Range<usize>>,
         now: Instant,
     ) {
-        let Some(tab) = self.editable_tab() else { return };
+        let Some(tab) = self.writable_tab() else { return };
         if tab.view.marked.is_none() {
             if let Some(range) = replacement {
                 select_utf16(tab, range);
@@ -231,7 +298,7 @@ impl EditorState {
 
     /// 未確定文字列をそのまま確定する。
     pub fn unmark_text(&mut self, now: Instant) {
-        let Some(tab) = self.editable_tab() else { return };
+        let Some(tab) = self.writable_tab() else { return };
         if let Some(marked) = tab.view.marked.take() {
             editing::type_text(tab, &marked.text, now);
         }

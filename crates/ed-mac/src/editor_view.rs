@@ -22,11 +22,13 @@ use objc2_quartz_core::{CALayer, CAMetalLayer};
 
 use crate::commands;
 use crate::compute_worker::ComputeWorker;
+use crate::config_files::ConfigKind;
 use crate::editor_mouse::Drag;
 use crate::editor_state::EditorState;
 use crate::find::FindAction;
 use crate::find_bar::FindBar;
 use crate::io_worker::IoWorker;
+use crate::key_bindings::KeySource;
 use crate::startup::StartupClock;
 
 pub struct EditorIvars {
@@ -52,6 +54,12 @@ pub struct EditorIvars {
     pub(crate) flush_pending: Cell<bool>,
     /// 起動時の待ち時間に間に合わなかったセッション（届いたら足す）。
     pub(crate) late_session: RefCell<Option<crossbeam_channel::Receiver<crate::io_worker::SessionLoad>>>,
+    /// 読み込みを頼んだ設定・キーバインドの返事（`receive_config` で受け取る）。
+    pub(crate) config_replies: RefCell<Vec<crossbeam_channel::Receiver<crate::config_io::ConfigLoad>>>,
+    /// 有効なキーバインド。
+    pub(crate) keymap: RefCell<crate::keymap::Keymap>,
+    /// 続けて押すキーの、押し終えた分（⌘K ⌘D の ⌘K）。
+    pub(crate) pending_keys: RefCell<Vec<crate::keymap::Stroke>>,
 }
 
 define_class!(
@@ -130,8 +138,19 @@ define_class!(
             self.request_redraw();
         }
 
+        /// 続けて押すキー（⌘K ⌘D）とメニューにない割り当て。それ以外はメニューへ回す。
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
+            let handled = self.handle_key_binding(event, KeySource::KeyEquivalent);
+            // SAFETY: NSView の performKeyEquivalent: をそのまま呼ぶ（子のビューへ渡す）。
+            handled || unsafe { msg_send![super(self), performKeyEquivalent: event] }
+        }
+
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
+            if self.handle_key_binding(event, KeySource::KeyDown) {
+                return;
+            }
             self.ivars().state.borrow_mut().begin_input();
             // 借用を持たずに IME へ渡す（insertText: などが再入するため）。
             let handled = self.inputContext().is_some_and(|context| context.handleEvent(event));
@@ -330,6 +349,46 @@ define_class!(
             self.format_json(ed_json::Style::Minify);
         }
 
+        #[unsafe(method(selectNextOccurrence:))]
+        fn select_next_occurrence_action(&self, _sender: Option<&AnyObject>) {
+            self.select_next_occurrence(false);
+        }
+
+        #[unsafe(method(skipOccurrence:))]
+        fn skip_occurrence_action(&self, _sender: Option<&AnyObject>) {
+            self.select_next_occurrence(true);
+        }
+
+        #[unsafe(method(addCaretAbove:))]
+        fn add_caret_above_action(&self, _sender: Option<&AnyObject>) {
+            self.add_caret_vertically(true);
+        }
+
+        #[unsafe(method(addCaretBelow:))]
+        fn add_caret_below_action(&self, _sender: Option<&AnyObject>) {
+            self.add_caret_vertically(false);
+        }
+
+        #[unsafe(method(splitSelectionIntoLines:))]
+        fn split_selection_into_lines_action(&self, _sender: Option<&AnyObject>) {
+            self.split_selection_into_lines();
+        }
+
+        #[unsafe(method(openSettings:))]
+        fn open_settings_action(&self, _sender: Option<&AnyObject>) {
+            self.open_config(ConfigKind::Settings);
+        }
+
+        #[unsafe(method(checkForUpdates:))]
+        fn check_for_updates_action(&self, _sender: Option<&AnyObject>) {
+            self.check_for_updates(true);
+        }
+
+        #[unsafe(method(openKeymap:))]
+        fn open_keymap_action(&self, _sender: Option<&AnyObject>) {
+            self.open_config(ConfigKind::Keymap);
+        }
+
         /// Cmd+1〜9。メニュー項目の tag が番号（9 は最後のタブ）。
         #[unsafe(method(selectTabByNumber:))]
         fn select_tab_by_number_action(&self, sender: Option<&AnyObject>) {
@@ -474,6 +533,9 @@ impl EditorView {
             session_write_pending: Cell::new(false),
             flush_pending: Cell::new(false),
             late_session: RefCell::new(None),
+            config_replies: RefCell::new(Vec::new()),
+            keymap: RefCell::new(crate::keymap::Keymap::default()),
+            pending_keys: RefCell::new(Vec::new()),
         };
         let this = Self::alloc(mtm).set_ivars(ivars);
         // SAFETY: NSView の指定イニシャライザ。

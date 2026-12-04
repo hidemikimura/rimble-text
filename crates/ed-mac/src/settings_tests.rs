@@ -1,0 +1,47 @@
+use super::*;
+
+#[test]
+fn the_default_file_matches_the_default_values() {
+    let defaults = parse_object(DEFAULT_SETTINGS).unwrap();
+    let mut settings = Settings { font_size: 1.0, tab_size: 1, check_for_updates: false, ..Settings::default() };
+    for (key, value) in &defaults {
+        apply(&mut settings, key, value).unwrap();
+    }
+    assert_eq!(settings, Settings::default());
+    assert_eq!(defaults.len(), 7);
+}
+
+#[test]
+fn user_settings_override_the_defaults() {
+    let loaded = load(Some("// コメント\n{\n\t\"font_size\": 18, /* 途中 */ \"translate_tabs_to_spaces\": false,\n}"));
+    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+    assert_eq!(loaded.settings.font_size, 18.0);
+    assert_eq!(loaded.settings.indent_unit(), "\t");
+    assert_eq!(loaded.settings.tab_size, 4);
+}
+
+#[test]
+fn empty_or_comment_only_files_change_nothing() {
+    assert_eq!(load(Some("")), load(None));
+    assert_eq!(load(Some("  // なし\n")).problems, Vec::<String>::new());
+    assert_eq!(load(Some(USER_SETTINGS_TEMPLATE)), load(None));
+}
+
+#[test]
+fn bad_items_keep_their_defaults_and_are_reported() {
+    let loaded = load(Some(r#"{"font_size": 200, "tab_size": "4", "colour": 1, "json_indent": 2}"#));
+    assert_eq!(loaded.settings.font_size, 14.0);
+    assert_eq!(loaded.settings.tab_size, 4);
+    assert_eq!(loaded.settings.json_indent, Indent::Spaces(2));
+    assert_eq!(loaded.problems.len(), 3);
+    assert!(loaded.problems.iter().any(|p| p.contains("「colour」という設定はありません")));
+}
+
+#[test]
+fn syntax_errors_point_at_the_line_and_column() {
+    let loaded = load(Some("{\n\t\"font_size\": 1あ\n}"));
+    assert_eq!(loaded.settings, Settings::default());
+    assert_eq!(loaded.problems.len(), 1);
+    assert!(loaded.problems[0].starts_with("2 行 "), "{}", loaded.problems[0]);
+    assert_eq!(load(Some("[1]")).problems, vec!["最上位は { } で囲んだオブジェクトにしてください".to_owned()]);
+}

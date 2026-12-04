@@ -106,6 +106,7 @@ impl EditorView {
                 return;
             }
         }
+        let reload = crate::config_files::reload_kind(&outcome.path);
         let (close, buffer_id) = {
             let mut state = self.ivars().state.borrow_mut();
             let Some(t) = state.workspace.tab_mut(tab) else { return };
@@ -124,6 +125,10 @@ impl EditorView {
             (close_after_save && !t.is_dirty(), buffer_id)
         };
         self.io().send(IoRequest::ClearJournal { id: buffer_id });
+        // 利用者の設定・キーバインドは保存したら読み直して反映する。
+        if let Some(kind) = reload {
+            self.load_config(kind);
+        }
         if close {
             self.close_tab_now(tab);
         } else {

@@ -91,6 +91,26 @@ pub fn find_all(
     completed.then_some(found)
 }
 
+/// `range` の中で最初の、`accept` が受け入れる一致（⌘D の「次の出現」用）。空の一致は数えない。
+/// 見つからなければ `Some(None)`、`cancel` が立ったら `None`。
+pub fn find_first(
+    text: &Text,
+    range: Range<usize>,
+    matcher: &Matcher,
+    cancel: &AtomicBool,
+    accept: &mut dyn FnMut(&Range<usize>) -> bool,
+) -> Option<Option<Range<usize>>> {
+    let mut first = None;
+    let completed = scan::scan(text, range, &matcher.regex, scan::WINDOW, cancel, &mut |hit| {
+        if accept(&hit.range) {
+            first = Some(hit.range.clone());
+            return false;
+        }
+        true
+    });
+    completed.then_some(first)
+}
+
 /// 1つの一致 `range` を置き換える文字列（「置換」ボタン用）。正規表現モードでは `$1` などを展開する。
 /// 一致が文書と食い違っていれば `None`。読むのは一致と前後の数十KB だけ。
 pub fn expand_one(text: &Text, range: Range<usize>, matcher: &Matcher, replacement: &str) -> Option<Vec<u8>> {

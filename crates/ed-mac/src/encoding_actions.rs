@@ -67,7 +67,7 @@ impl EditorView {
         self.cancel_composition();
         let request = {
             let mut state = self.ivars().state.borrow_mut();
-            let Some(tab) = state.editable_tab() else { return };
+            let Some(tab) = state.writable_tab() else { return };
             converting_request(tab.id, &tab.document.buffer, ending)
         };
         self.io().send(request);

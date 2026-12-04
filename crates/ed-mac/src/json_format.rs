@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use ed_core::{LineEnding, Selections, Text};
-use ed_json::{Formatter, JsonError, Options, Style};
+use ed_json::{Formatter, Indent, JsonError, Options, Style};
 
 /// 整形した結果。`ranges` は整形した範囲の、新しいテキストでの位置。
 #[derive(Debug)]
@@ -19,9 +19,9 @@ pub struct Formatted {
 }
 
 /// 文書に合わせた設定: JSONC は拡張子 `.jsonc` の時だけ（DESIGN.md 8章「M5 着手時の決定」）、改行は文書の改行コード。
-pub fn options_for(style: Style, path: Option<&Path>, ending: LineEnding) -> Options {
+pub fn options_for(style: Style, path: Option<&Path>, ending: LineEnding, indent: Indent) -> Options {
     let jsonc = path.and_then(Path::extension).is_some_and(|ext| ext.eq_ignore_ascii_case("jsonc"));
-    Options { style, jsonc, newline: ending.as_str() }
+    Options { style, jsonc, newline: ending.as_str(), indent }
 }
 
 /// 整形する範囲: 空でない選択範囲（昇順で重ならない）、なければ文書全体。

@@ -20,8 +20,12 @@ pub enum EditCommand {
     ScrollToEdge(bool),
 }
 
-/// 1段の字下げとして入れる文字列（設定は M5）。
-pub const INDENT: &str = "    ";
+impl EditCommand {
+    /// 文書を書き換えるコマンドか（読み取り専用のタブでは実行しない）。
+    pub fn edits(self) -> bool {
+        matches!(self, Self::Delete(_) | Self::DeleteToLineStart | Self::Newline | Self::InsertTab)
+    }
+}
 
 pub fn from_selector(name: &str) -> Option<EditCommand> {
     use EditCommand::*;

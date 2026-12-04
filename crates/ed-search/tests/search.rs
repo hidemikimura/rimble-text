@@ -1,7 +1,7 @@
 use std::sync::atomic::AtomicBool;
 
 use ed_core::{AddBuffer, Text};
-use ed_search::{Matcher, Query, expand_one, find_all, replace_all};
+use ed_search::{Matcher, Query, expand_one, find_all, find_first, replace_all};
 
 fn text(s: &str) -> Text {
     Text::from_str(s, &mut AddBuffer::new())
@@ -117,4 +117,15 @@ fn replacements_may_be_longer_than_the_matches() {
     let t = text("aa");
     let replaced = replace_all(&t, 0..2, &matcher(&query("a")), "bb", 0, &AtomicBool::new(false)).unwrap();
     assert_eq!(replaced.text.slice_to_string(0..4), "bbbb");
+}
+
+#[test]
+fn find_first_skips_rejected_matches() {
+    let t = text("ab ab ab");
+    let m = matcher(&query("ab"));
+    let cancel = AtomicBool::new(false);
+    assert_eq!(find_first(&t, 0..8, &m, &cancel, &mut |r| r.start > 0), Some(Some(3..5)));
+    assert_eq!(find_first(&t, 4..8, &m, &cancel, &mut |_| true), Some(Some(6..8)));
+    assert_eq!(find_first(&t, 0..8, &m, &cancel, &mut |_| false), Some(None));
+    assert_eq!(find_first(&t, 0..8, &m, &AtomicBool::new(true), &mut |_| true), None);
 }

@@ -208,7 +208,7 @@ impl EditorView {
         let replaced = {
             let mut state = self.ivars().state.borrow_mut();
             let Some(matcher) = state.find.matcher().cloned() else { return };
-            let Some(tab) = state.editable_tab() else { return };
+            let Some(tab) = state.writable_tab() else { return };
             let selection = tab.view.selections.primary().range();
             let current = tab.view.find.as_ref().filter(|r| r.is_fresh(tab.document.buffer.text()));
             let is_match = current.is_some_and(|r| {
@@ -238,7 +238,7 @@ impl EditorView {
         let request = {
             let mut state = self.ivars().state.borrow_mut();
             let Some(matcher) = state.find.matcher().cloned() else { return };
-            let Some(tab) = state.editable_tab() else { return };
+            let Some(tab) = state.writable_tab() else { return };
             let buffer = &tab.document.buffer;
             let text = buffer.text().clone();
             ComputeRequest::ReplaceAll {

@@ -11,8 +11,9 @@ Rust製の macOS 用テキストエディタ（Sublime Text 風）。設計は [
 - **M3 文字コード: 完了（2026-12-03）** — BOM・simdutf8・chardetng による判定、UTF-8 へ変換してクローンの場所に置く読み込み、指定して開き直す／保存、表現できない文字の扱い、損失ありの警告、ステータスバー、改行コードの変換。設計との差と既知の制限は DESIGN.md 7章「実装上の補足」。
 - **M4 大容量: 完了（2026-12-04）** — `pread` による並列集計（行数・UTF-16・文字数・UTF-8 検証）、集計中は先頭だけ読み取り専用で表示＋ステータスバーに進捗、長大行の塊単位の描画、保存・変換も `pread` で読む、チェックポイントの区間をまとめる・集計済みのクローンからの復元。10GB を約2秒で編集可能・常駐メモリ約100MB。設計との差と既知の制限は DESIGN.md 5章「M4 着手時の決定」「実装上の補足」。
 - **M5 JSONと検索: 完了（2026-12-04）** — ストリーミングの JSON 整形・圧縮（JSONC は `.jsonc` のみ、インデントはタブ）、検索バー（正規表現・大文字小文字・単語、次／前、置換、すべて置換、すべて選択、ハイライト）、コマンドパレット（メニューから候補を作る）。検索・整形は計算用スレッド。10GB の検索は約2秒。必須7機能が揃った。設計との差と既知の制限は DESIGN.md 8章「実装上の補足（M5）」。
-- 次: **M6 仕上げ**（設定、マルチカーソル、署名・公証、自動更新。配布できる）。
-- 手動確認手順: 編集とタブ [docs/manual-test-m1.md](docs/manual-test-m1.md)、日本語入力 [docs/manual-test-ime.md](docs/manual-test-ime.md)、未保存復元 [docs/manual-test-m2.md](docs/manual-test-m2.md)、文字コード [docs/manual-test-m3.md](docs/manual-test-m3.md)、大容量 [docs/manual-test-m4.md](docs/manual-test-m4.md)、JSON と検索 [docs/manual-test-m5.md](docs/manual-test-m5.md)
+- **M6 仕上げ: 完了（2026-12-04）** — マルチカーソル（⌘D・⌘K ⌘D・⌃⇧↑↓・⌘⇧L・⌘クリック・⌥ドラッグ）、設定とキーバインドの JSONC（⌘, で既定＝読み取り専用と自分のファイルを開き、保存で反映。続けて押すキーも可）、.app の組み立て・署名・公証・DMG のスクリプト（Developer ID での署名・公証まで確認済み）、自前の自動更新（GitHub Releases の latest.json・Ed25519・入れ替えて再起動）。設計との差と既知の制限は DESIGN.md 11章「実装上の補足（M6）」。
+- 次: 未定（MVP の機能は揃った。最初のリリース（版を上げ、更新の署名鍵を作って latest.json も出す）、UI 用フォントの分離など）。
+- 手動確認手順: 編集とタブ [docs/manual-test-m1.md](docs/manual-test-m1.md)、日本語入力 [docs/manual-test-ime.md](docs/manual-test-ime.md)、未保存復元 [docs/manual-test-m2.md](docs/manual-test-m2.md)、文字コード [docs/manual-test-m3.md](docs/manual-test-m3.md)、大容量 [docs/manual-test-m4.md](docs/manual-test-m4.md)、JSON と検索 [docs/manual-test-m5.md](docs/manual-test-m5.md)、仕上げ [docs/manual-test-m6.md](docs/manual-test-m6.md)
 
 ## 絶対ルール
 
@@ -44,7 +45,12 @@ scripts/bench-startup.sh 10               # 起動→最初のフレーム表示
 scripts/make-large-file.sh out.log 10     # 確認用の大きなファイル（GB 指定。LONG_LINE=1 で末尾に100MBの1行を足す）
 cargo run --release -p ed-io --example large_file -- <file> [save-to]   # 開く・先頭表示・挿入・保存の時間と常駐メモリ
 cargo run --release -p ed-search --example search_file -- <file> <文字列|re:正規表現> [置換]   # 検索・すべて置換の時間と常駐メモリ
+scripts/release.sh [メモ]                 # .app → 署名 →（Developer ID なら）公証 → zip・DMG・latest.json を target/release-artifacts/<版>/ へ
+scripts/bundle.sh / sign.sh / make-dmg.sh / notarize.sh   # release.sh の各段（単独でも使える。使い方は各スクリプトの先頭）
+cargo run --release -p ed-update --bin rimble-update-sign -- keygen <秘密鍵ファイル>   # 自動更新の署名鍵（秘密鍵はリポジトリに入れない）
 ```
+
+配布の環境変数（release.sh）: `RIMBLE_SIGN_IDENTITY`（証明書。既定は Developer ID → Apple Development → アドホック）、`RIMBLE_NOTARY_PROFILE`（`notarytool store-credentials` の名前。既定 rimble-notary）、`RIMBLE_UPDATE_KEY`（秘密鍵ファイル。あれば公開鍵を .app に埋め込み latest.json を作る）。版はルート Cargo.toml の `version`。
 
 環境変数:
 
@@ -54,8 +60,9 @@ cargo run --release -p ed-search --example search_file -- <file> <文字列|re:�
 | `RIMBLE_STARTUP_TRACE=1` | 起動の各段階の経過時間を標準エラーへ出す |
 | `RIMBLE_DUMP_FRAME=/path/x.bmp` | デバッグビルドのみ。描いたフレームを毎回 BMP に上書きする（`sips -s format png` で変換）。ファイルを開いた後の画面も確かめられる |
 | `RIMBLE_DEMO_MARKED=1` | デバッグビルドのみ。サンプル文書・選択範囲・複数カーソル・IME 変換中の状態で起動 |
+| `RIMBLE_CONFIG_DIR=/path` | 設定・キーバインドのファイルの置き場所を変える（既定は `~/Library/Application Support/Rimble Text/`） |
 | `RIMBLE_SESSION_DIR=/path` | セッションの保存先を変える（既定は `~/Library/Application Support/Rimble Text/session/`）。確認やテストで普段のセッションを汚さないために使う |
-| `RIMBLE_FLUSH_INTERVAL_SECS=2` | 未保存の編集をジャーナルへ書き出す間隔（既定30秒） |
+| `RIMBLE_FLUSH_INTERVAL_SECS=2` | 未保存の編集をジャーナルへ書き出す間隔（設定の `session_flush_seconds` より優先。既定30秒） |
 | `RIMBLE_DEBUG_TYPE=文字列` | デバッグビルドのみ。起動時の無題タブと開いた各ファイルにその文字列を入力する（キー入力を送れない環境での `kill -9` 復元の確認用） |
 | `RIMBLE_DEBUG_QUIT_AFTER_SECS=2` | デバッグビルドのみ。指定秒後に通常の終了（Cmd+Q と同じ経路）をする |
 | `RIMBLE_DEBUG_ACTIONS="1:showFindBar:,1.5:find=abc,2:findNext:"` | デバッグビルドのみ。「秒:セレクタ」をエディタビューへ順に送る。`find=`・`regex=`（正規表現モード）・`replace=` は検索バーの入力欄、`palette=` はパレットの入力欄に入れる。`palette-enter` はパレットで Enter。キー入力を送れない環境での確認用 |
@@ -63,7 +70,7 @@ cargo run --release -p ed-search --example search_file -- <file> <文字列|re:�
 
 コマンドライン引数のファイルを開く（`rimble-text a.txt b.txt`）。存在しないパスは空の新規ファイルとして開く。
 
-os_signpost は Instruments の Points of Interest（サブシステム `io.rimble-text`）に出る。キー入力から描画までは `input to frame` 区間。ファイルを開くのは `open file` 区間で、先頭を表示できた時点に `open preview ready` が出る。計算用スレッドの処理は `format json`・`search`・`replace all` 区間。
+os_signpost は Instruments の Points of Interest（サブシステム `io.rimble-text`）に出る。キー入力から描画までは `input to frame` 区間。ファイルを開くのは `open file` 区間で、先頭を表示できた時点に `open preview ready` が出る。計算用スレッドの処理は `format json`・`search`・`replace all`・`next occurrence`（⌘D）区間。設定の読み込みは `load config` 区間。
 
 ## 構成
 
@@ -71,19 +78,23 @@ os_signpost は Instruments の Points of Interest（サブシステム `io.rimb
 | --- | --- |
 | ed-core | M4 実装。std のみ。`Text`（永続ピースツリー。`piece_refs`（連続区間はまとめる）/`from_piece_refs`/`from_piece_refs_indexed` でジャーナルから組み直す。`from_indexed` は並列集計の結果から、`from_added` は変換結果の全文から。`read_chunks` は元ファイルを `ByteSource::read_range`（pread）で読む。`char_counts` は長大行の横位置の見積もり用）、`TextSummary`（ベクトル化した集計）、`Buffer`（Undo・保存済み判定・未書き出しの追記内容・`replace_all`）、`Selections`、`edit_selections`、`convert_line_endings` |
 | ed-io | M4 実装。`open_text`/`open_text_observed`（`OpenObserver` に先頭の表示と進捗を渡す。文字コード判定は先頭1MB。UTF-8 はセッションの `clones/<id>` へ clonefile→`index.rs` が pread で並列集計・検証、それ以外は UTF-8 に変換してそこへ書く。クローン不可なら64MB 以下はコピー）、`save_text`（`SaveFormat` の文字コード・BOM で一時ファイル→fsync→rename）、`encoding`（`encoding_choices`・判定・変換）、`SessionDir`・`journal`（追記ファイル＋CRC 付きチェックポイント）・`session_file`（session.json）・`restore_buffer` |
-| ed-json | M5 実装。std のみ。`Formatter`（`feed`/`finish` で区切って渡せるストリーミング整形。`token.rs` が字句、`formatter.rs` が構造とインデント）、`format`、`Options{style, jsonc, newline}`、`JsonError{offset, kind}`（日本語の Display） |
-| ed-search | M5 実装。`Query`・`Matcher`（regex::bytes。リテラルはエスケープ、単語単位は `\b(?:…)\b`）、`find_all`（`scan.rs`: 4MB の窓を pread で読む。64KB の重なり）、`replace_all`（`Text::replace_ranges` で新しいテキスト）、`expand_one` |
+| ed-json | M5 実装。std のみ。`Formatter`（`feed`/`finish` で区切って渡せるストリーミング整形。`token.rs` が字句、`formatter.rs` が構造とインデント）、`format`、`Options{style, jsonc, newline, indent}`（`Indent::Tab`/`Spaces(n)`）、`JsonError{offset, kind}`（日本語の Display） |
+| ed-search | M5 実装。`Query`・`Matcher`（regex::bytes。リテラルはエスケープ、単語単位は `\b(?:…)\b`）、`find_all`（`scan.rs`: 4MB の窓を pread で読む。64KB の重なり）、`find_first`（⌘D 用。受け入れる最初の一致）、`replace_all`（`Text::replace_ranges` で新しいテキスト）、`expand_one` |
+| ed-update | M6 実装。`Manifest`（latest.json。版・https の URL・SHA-256・署名・メモ）、`Version`、`signed_message`（接頭辞・版・SHA-256）、`verify`・`check_archive`・`sign_manifest`、16進の鍵と署名。バイナリ `rimble-update-sign` |
 | ed-cli | 雛形のみ |
 | ed-mac | AppKit シェル・描画・入力・タブ |
 | ed-app | バイナリ `rimble-text` |
 
 ed-mac の主なファイル:
 
-- 起動とメニュー: `app.rs`（デリゲート・ウィンドウ）、`menu.rs`
+- 起動とメニュー: `app.rs`（デリゲート・ウィンドウ。セッションより先に設定・キーバインドの読み込みを頼む）、`menu.rs`（項目はタイトルとアクションだけ。キーは `apply_keymap` がキーバインドから付ける。`perform` で項目を実行）
 - ビュー: `editor_view.rs`（NSView＋NSTextInputClient）、`editor_mouse.rs`、`editor_actions.rs`（ファイル・タブ・クリップボード・I/O 応答）、`save_actions.rs`（保存・損失ありの確認・表現できない文字）、`encoding_actions.rs`（開き直す・文字コードを指定して保存・改行コードの変換・ステータスバーのクリック（メニュー・パスのコピー）・validateMenuItem）
 - 状態とロジック（AppKit 非依存でテストあり）: `editor_state.rs`、`workspace.rs`（タブ＝文書＋ビュー、復元待ちのタブ、読み込みの進捗と先頭表示）、`long_line.rs`（長大行の塊の分け方と横位置の見積もり。短い行は行全体を1つの塊として返す）、`session.rs`（session.json の組み立てと flush する差分の収集）、`editing.rs`、`motion.rs`、`commands.rs`（セレクタ名→コマンド）、`ime.rs`（未確定文字列を含む UTF-16 座標。表示行は塊単位）、`tab_bar.rs`、`status_bar.rs`（項目・当たり判定・文字コードの選択肢の番号・左端のカーソル位置／選択文字数・パスのコピーボタンの文言）、`viewport.rs`
 - 描画: `scene.rs`／`scene_chrome.rs`（1フレーム分の矩形列。検索の一致・検索バーの背景・パレットの一覧も）、`text_layout.rs`（CoreText）、`metrics.rs`（書記素境界）、`glyph_atlas.rs`、`renderer.rs`/`gpu.rs`/`shaders/text.metal`
 - JSON・検索・パレット: `compute_worker.rs`（計算用スレッド。JSON・検索・すべて置換。最初に使う時に起こす）、`json_format.rs`／`json_actions.rs`（整形する範囲・設定、応答の振り分け）、`find.rs`（検索結果・次／前・件数・`FindSession`）、`find_bar.rs`（AppKit の部品）、`find_actions.rs`、`palette.rs`（あいまい検索・状態・配置）、`palette_actions.rs`（メニューから候補を集めて実行）
+- マルチカーソル: `multi_cursor.rs`（⌘D の条件と追加・スキップ、`OccurrenceQueue`、⌃⇧↑↓、⌘⇧L、矩形選択、`word_range`。テストあり）、`multi_cursor_actions.rs`（選択メニューのアクション、⌘D の結果の受け取り、⌥ドラッグ）
+- 設定とキーバインド: `settings.rs`（`Settings`・JSONC の読み取り `parse_jsonc`。既定は `default_settings.jsonc` を埋め込み）、`keymap.rs`（`Stroke`・`Keymap::lookup`/`menu_key`。既定は `default_keymap.jsonc`）、`config_files.rs`（置き場所・読み取り専用の判定・保存で読み直すファイル）、`config_io.rs`（I/O スレッドで既定のファイルを書き出す・読む）、`config_actions.rs`（反映・⌘, で開く）、`key_bindings.rs`（続けて押すキーとメニューにない割り当ての実行）。読み取り専用のタブは `EditorState::writable_tab` が `None` を返す（編集の経路はすべてこれを通す）
+- 自動更新: `update_check.rs`（Info.plist からの設定、署名の確認と版の比較、展開、入れ替えスクリプト。テストあり）、`update_net.rs`（NSURLSession）、`update_actions.rs`（アップデートを確認…、起動10秒後の確認）
 - I/O: `io_worker.rs`（I/O 専用スレッド。起動時にセッションを読むため `run()` の最初で起こし、結果はメインキューへ戻す）、`persistence.rs`（セッション書き出しの予約・flush・起動時の復元・通知・クローン容量の上限）、`dialogs.rs`、`pasteboard.rs`
 
 描画は `request_redraw()` がランループに1回だけ予約する方式（AppKit の `setNeedsDisplay`→`updateLayer` には頼らない。M0 で、非アクティブな Space にあるウィンドウでは `updateLayer` が呼ばれないことを確認したため）。最初のフレームは `app.run()` の前に直接描く。

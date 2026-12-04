@@ -14,7 +14,7 @@ pub use formatter::Formatter;
 /// 出力の形。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
-    /// 1要素1行。インデントはタブ1つ（DESIGN.md 8章「M5 着手時の決定」）。
+    /// 1要素1行。字下げは既定でタブ1つ（DESIGN.md 8章「M5 着手時の決定」）。
     Pretty,
     /// 空白をすべて取り除く。
     Minify,
@@ -27,11 +27,20 @@ pub struct Options {
     pub jsonc: bool,
     /// 整形で使う改行（文書の改行コードに合わせる）。
     pub newline: &'static str,
+    /// 整形の字下げ1段。
+    pub indent: Indent,
+}
+
+/// 整形の字下げ1段（設定 `json_indent`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Indent {
+    Tab,
+    Spaces(u8),
 }
 
 impl Options {
     pub fn new(style: Style) -> Self {
-        Self { style, jsonc: false, newline: "\n" }
+        Self { style, jsonc: false, newline: "\n", indent: Indent::Tab }
     }
 }
 

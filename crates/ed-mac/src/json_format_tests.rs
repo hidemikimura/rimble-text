@@ -1,5 +1,5 @@
 use ed_core::{AddBuffer, Selection, Selections, Text};
-use ed_json::{ErrorKind, Style};
+use ed_json::{ErrorKind, Indent, Style};
 
 use super::*;
 
@@ -15,11 +15,11 @@ fn all(text: &Text) -> String {
 
 #[test]
 fn jsonc_only_for_the_jsonc_extension_and_newline_follows_the_document() {
-    let jsonc = options_for(Style::Pretty, Some(Path::new("/a/settings.JSONC")), LineEnding::CrLf);
+    let jsonc = options_for(Style::Pretty, Some(Path::new("/a/settings.JSONC")), LineEnding::CrLf, Indent::Tab);
     assert!(jsonc.jsonc);
     assert_eq!(jsonc.newline, "\r\n");
-    assert!(!options_for(Style::Pretty, Some(Path::new("a.json")), LineEnding::Lf).jsonc);
-    assert!(!options_for(Style::Pretty, None, LineEnding::Lf).jsonc);
+    assert!(!options_for(Style::Pretty, Some(Path::new("a.json")), LineEnding::Lf, Indent::Tab).jsonc);
+    assert!(!options_for(Style::Pretty, None, LineEnding::Lf, Indent::Tab).jsonc);
 }
 
 #[test]
@@ -32,9 +32,13 @@ fn without_a_selection_the_whole_document_is_formatted() {
 #[test]
 fn formats_the_whole_document_into_one_segment() {
     let (t, base) = text("{\"a\":[1,2]}\n");
-    let formatted =
-        format_ranges(&t, std::slice::from_ref(&(0..t.len())), options_for(Style::Pretty, None, LineEnding::Lf), base)
-            .unwrap();
+    let formatted = format_ranges(
+        &t,
+        std::slice::from_ref(&(0..t.len())),
+        options_for(Style::Pretty, None, LineEnding::Lf, Indent::Tab),
+        base,
+    )
+    .unwrap();
     assert_eq!(all(&formatted.text), "{\n\t\"a\": [\n\t\t1,\n\t\t2\n\t]\n}\n");
     assert_eq!(formatted.ranges, vec![0..formatted.text.len()]);
     assert_eq!(&*formatted.segment, all(&formatted.text).as_bytes());
@@ -44,7 +48,8 @@ fn formats_the_whole_document_into_one_segment() {
 fn formats_each_selection_and_reports_where_they_moved() {
     let (t, base) = text("x {\"a\": 1} y [1, 2] z");
     let formatted =
-        format_ranges(&t, &[2..10, 13..19], options_for(Style::Minify, None, LineEnding::Lf), base).unwrap();
+        format_ranges(&t, &[2..10, 13..19], options_for(Style::Minify, None, LineEnding::Lf, Indent::Tab), base)
+            .unwrap();
     assert_eq!(all(&formatted.text), "x {\"a\":1} y [1,2] z");
     assert_eq!(formatted.ranges, vec![2..9, 12..17]);
 }
@@ -52,9 +57,13 @@ fn formats_each_selection_and_reports_where_they_moved() {
 #[test]
 fn an_error_points_into_the_document() {
     let (t, base) = text("ok [1,,2]");
-    let error =
-        format_ranges(&t, std::slice::from_ref(&(3..9)), options_for(Style::Pretty, None, LineEnding::Lf), base)
-            .unwrap_err();
+    let error = format_ranges(
+        &t,
+        std::slice::from_ref(&(3..9)),
+        options_for(Style::Pretty, None, LineEnding::Lf, Indent::Tab),
+        base,
+    )
+    .unwrap_err();
     assert_eq!(error.offset, 6);
     assert_eq!(error.kind, ErrorKind::ExpectedValue);
 }

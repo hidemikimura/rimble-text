@@ -189,7 +189,7 @@ impl EditorView {
         self.cancel_composition();
         let changed = {
             let mut state = self.ivars().state.borrow_mut();
-            let Some(tab) = state.editable_tab() else { return };
+            let Some(tab) = state.writable_tab() else { return };
             if undo { editing::undo(tab) } else { editing::redo(tab) }
         };
         if changed {
@@ -205,7 +205,7 @@ impl EditorView {
     pub(crate) fn cut_selection(&self) {
         let copied = {
             let mut state = self.ivars().state.borrow_mut();
-            let Some(tab) = state.editable_tab() else { return };
+            let Some(tab) = state.writable_tab() else { return };
             editing::cut(tab, Instant::now())
         };
         pasteboard::write_string(&copied);
@@ -216,7 +216,7 @@ impl EditorView {
         let Some(text) = pasteboard::read_string() else { return };
         {
             let mut state = self.ivars().state.borrow_mut();
-            let Some(tab) = state.editable_tab() else { return };
+            let Some(tab) = state.writable_tab() else { return };
             tab.view.marked = None;
             editing::paste(tab, &text, Instant::now());
         }
@@ -270,6 +270,8 @@ impl EditorView {
             }
             IoResponse::LineEndingsConverted(converted) => self.finish_line_endings(converted),
             IoResponse::SessionLoaded => self.apply_late_session(),
+            IoResponse::ConfigLoaded => self.receive_config(),
+            IoResponse::ConfigPrepared(result) => self.open_config_files(result),
         }
     }
 

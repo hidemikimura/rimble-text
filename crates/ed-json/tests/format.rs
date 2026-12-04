@@ -1,6 +1,6 @@
 //! 整形・圧縮の振る舞い。意味の同一性は serde_json で読み直して確かめる（本体は serde_json を使わない）。
 
-use ed_json::{ErrorKind, Formatter, Options, Style, format};
+use ed_json::{ErrorKind, Formatter, Indent, Options, Style, format};
 use proptest::prelude::*;
 
 fn pretty(input: &str) -> Result<String, ed_json::JsonError> {
@@ -140,4 +140,11 @@ proptest! {
             prop_assert!(reread.as_ref().is_ok_or_out_of_range(), "{out:?}: {reread:?}");
         }
     }
+}
+
+#[test]
+fn indent_can_be_spaces() {
+    let options = Options { indent: Indent::Spaces(2), ..Options::new(Style::Pretty) };
+    let out = format(br#"{"a":[1]}"#, options).unwrap();
+    assert_eq!(String::from_utf8(out).unwrap(), "{\n  \"a\": [\n    1\n  ]\n}");
 }

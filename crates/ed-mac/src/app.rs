@@ -12,6 +12,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{MainThreadMarker, NSArray, NSNotification, NSPoint, NSRect, NSSize, NSString, NSURL};
 
+use crate::config_files::ConfigKind;
 use crate::editor_view::EditorView;
 use crate::menu::main_menu;
 use crate::signpost;
@@ -113,9 +114,15 @@ pub fn run(startup: StartupClock) {
     let (window, view) = create_window(mtm, startup);
     mark(c"window created");
     EditorView::register_io_target(&view);
+    // 設定とキーバインドを I/O スレッドで読む。セッションより先に頼むので、セッションを待つ間に届く。
+    view.load_config(ConfigKind::Settings);
+    view.load_config(ConfigKind::Keymap);
     // 前回のタブとウィンドウの位置を戻す（読み込みは I/O スレッド。表示前に少しだけ待つ）。
     view.load_session(&window);
     mark(c"session loaded");
+    view.receive_config();
+    view.ensure_keymap();
+    mark(c"config applied");
     window.makeKeyAndOrderFront(None);
     mark(c"window ordered front");
     // ランループ開始（finishLaunching 等で 20ms 以上かかる）を待たずに最初のフレームを描く。
@@ -124,6 +131,7 @@ pub fn run(startup: StartupClock) {
     if !paths.is_empty() {
         view.open_paths(paths);
     }
+    view.schedule_update_check();
     let delegate = AppDelegate::new(mtm, window.clone(), view);
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));

@@ -1,0 +1,63 @@
+// Rimble Text の既定のキーバインド（読み取り専用）。
+// 変えたいものだけを Keymap.jsonc に同じ形で書いて保存すると、すぐに反映される（後に書いたものが勝つ）。
+//
+// "keys": 押すキー。修飾キーは super（⌘）・ctrl（⌃）・alt（⌥）・shift（⇧）。キーは文字1つか、
+//         up down left right enter tab escape space backspace delete home end pageup pagedown plus（+）f1〜f12。
+//         続けて押すキーは並べて書く（例: ["super+k", "super+d"]）。
+// "command": メニュー項目のセレクタ名（moveLeft: などの移動・削除のコマンドも使える）。
+//            "noop" にすると、そのキーの割り当てを外す。
+// "tag": 同じコマンドの項目を区別する番号（タブの番号など）。
+[
+	{ "keys": ["super+,"], "command": "openSettings:" },
+	{ "keys": ["super+h"], "command": "hide:" },
+	{ "keys": ["super+q"], "command": "terminate:" },
+
+	// ファイル
+	{ "keys": ["super+n"], "command": "newDocument:" },
+	{ "keys": ["super+o"], "command": "openDocument:" },
+	{ "keys": ["super+s"], "command": "saveDocument:" },
+	{ "keys": ["super+shift+s"], "command": "saveDocumentAs:" },
+	{ "keys": ["super+w"], "command": "closeTab:" },
+
+	// 編集
+	{ "keys": ["super+z"], "command": "undo:" },
+	{ "keys": ["super+shift+z"], "command": "redo:" },
+	{ "keys": ["super+x"], "command": "cut:" },
+	{ "keys": ["super+c"], "command": "copy:" },
+	{ "keys": ["super+v"], "command": "paste:" },
+	{ "keys": ["super+a"], "command": "selectAll:" },
+
+	// 選択（複数カーソル）
+	{ "keys": ["super+d"], "command": "selectNextOccurrence:" },
+	{ "keys": ["super+k", "super+d"], "command": "skipOccurrence:" },
+	{ "keys": ["ctrl+shift+up"], "command": "addCaretAbove:" },
+	{ "keys": ["ctrl+shift+down"], "command": "addCaretBelow:" },
+	{ "keys": ["super+shift+l"], "command": "splitSelectionIntoLines:" },
+
+	// 検索
+	{ "keys": ["super+f"], "command": "showFindBar:" },
+	{ "keys": ["super+alt+f"], "command": "showReplaceBar:" },
+	{ "keys": ["super+g"], "command": "findNext:" },
+	{ "keys": ["super+shift+g"], "command": "findPrevious:" },
+	{ "keys": ["super+ctrl+g"], "command": "selectAllMatches:" },
+	{ "keys": ["super+e"], "command": "useSelectionForFind:" },
+	{ "keys": ["super+alt+e"], "command": "replaceNext:" },
+
+	// ツール
+	{ "keys": ["super+shift+p"], "command": "showCommandPalette:" },
+	{ "keys": ["super+alt+j"], "command": "formatJson:" },
+
+	// ウインドウ
+	{ "keys": ["super+m"], "command": "performMiniaturize:" },
+	{ "keys": ["super+shift+]"], "command": "selectNextTab:" },
+	{ "keys": ["super+shift+["], "command": "selectPreviousTab:" },
+	{ "keys": ["super+1"], "command": "selectTabByNumber:", "tag": 1 },
+	{ "keys": ["super+2"], "command": "selectTabByNumber:", "tag": 2 },
+	{ "keys": ["super+3"], "command": "selectTabByNumber:", "tag": 3 },
+	{ "keys": ["super+4"], "command": "selectTabByNumber:", "tag": 4 },
+	{ "keys": ["super+5"], "command": "selectTabByNumber:", "tag": 5 },
+	{ "keys": ["super+6"], "command": "selectTabByNumber:", "tag": 6 },
+	{ "keys": ["super+7"], "command": "selectTabByNumber:", "tag": 7 },
+	{ "keys": ["super+8"], "command": "selectTabByNumber:", "tag": 8 },
+	{ "keys": ["super+9"], "command": "selectTabByNumber:", "tag": 9 },
+]

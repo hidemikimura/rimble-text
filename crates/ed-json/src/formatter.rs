@@ -4,7 +4,7 @@
 //! また要素ごとの改行とインデントをカンマの後ろに置くため）。空の `{}`・`[]` は1行のまま。
 
 use crate::token::{Escape, Step, Token};
-use crate::{ErrorKind, JsonError, Options, Style};
+use crate::{ErrorKind, Indent, JsonError, Options, Style};
 
 /// 次に来るべきもの。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -286,7 +286,10 @@ impl Formatter {
         out.extend_from_slice(self.options.newline.as_bytes());
         // 要素の手前ではその要素の深さ、閉じ括弧の手前では（取り出し済みなので）外側の深さ。
         let depth = self.stack.len();
-        out.extend(std::iter::repeat_n(b'\t', depth));
+        match self.options.indent {
+            Indent::Tab => out.extend(std::iter::repeat_n(b'\t', depth)),
+            Indent::Spaces(n) => out.extend(std::iter::repeat_n(b' ', depth * usize::from(n))),
+        }
         self.need_newline = false;
     }
 

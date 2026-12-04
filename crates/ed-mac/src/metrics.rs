@@ -56,7 +56,7 @@ mod tests {
     use super::*;
 
     fn metrics_test(f: impl FnOnce(&mut CoreTextMetrics<'_>)) {
-        let mut shaper = Shaper::new();
+        let mut shaper = Shaper::new(&crate::text_layout::FontSpec::default());
         f(&mut CoreTextMetrics { shaper: &mut shaper });
     }
 

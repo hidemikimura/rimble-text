@@ -136,6 +136,28 @@ impl<M: LineMetrics> MoveContext<'_, M> {
 }
 
 impl<M: LineMetrics> MoveContext<'_, M> {
+    /// 上（`up`）または下の行の、`sel` のキャレットと同じ x にあるキャレット（⌃⇧↑↓）。端の行なら `None`。
+    pub fn caret_on_adjacent_line(&mut self, sel: &Selection, up: bool) -> Option<Selection> {
+        let text = self.text;
+        let line = text.line_of_offset(sel.head);
+        let target = if up { line.checked_sub(1)? } else { Some(line + 1).filter(|&l| l < text.line_count())? };
+        let goal_x = match sel.goal_x {
+            Some(x) => x,
+            None => self.x_in_line(&text.line_range(line), sel.head),
+        };
+        let head = self.offset_at_x(&text.line_range(target), goal_x);
+        Some(Selection { goal_x: Some(goal_x), ..Selection::caret(head) })
+    }
+
+    /// 行 `line` の、行頭から `x` の位置に最も近いオフセットと、行末の x（矩形選択）。
+    pub fn offset_and_end_x(&mut self, line: usize, x: f64) -> (usize, f64) {
+        let range = self.text.line_range(line);
+        let end_x = self.x_in_line(&range, range.end);
+        (self.offset_at_x(&range, x), end_x)
+    }
+}
+
+impl<M: LineMetrics> MoveContext<'_, M> {
     /// 行内のオフセットの、行頭からの x（長大行はその塊だけを切り出す。塊の位置は概算）。
     fn x_in_line(&mut self, line: &Range<usize>, offset: usize) -> f64 {
         let span = long_line::chunk_range(self.text, line, offset);
@@ -166,4 +188,4 @@ pub fn select_all(text: &Text) -> Selections {
 
 #[cfg(test)]
 #[path = "motion_tests.rs"]
-mod tests;
+pub(crate) mod tests;

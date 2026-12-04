@@ -35,6 +35,12 @@ impl Viewport {
         Self { scroll_y, ..self }
     }
 
+    /// 行の高さを変える（フォントの設定を変えた時）。先頭に見えている行を保つ。
+    pub fn with_line_height(self, line_height: f64) -> Self {
+        let top_line = self.scroll_y / self.line_height;
+        Self { line_height, scroll_y: top_line * line_height, ..self }
+    }
+
     pub fn with_view_size(self, width: f64, height: f64) -> Self {
         Self { view_width: width, view_height: height, ..self }
     }
@@ -99,6 +105,12 @@ impl Viewport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_the_line_height_keeps_the_top_line() {
+        let v = Viewport { scroll_y: 40.0, ..Viewport::new(20.0) }.with_line_height(30.0);
+        assert_eq!((v.scroll_y, v.line_height), (60.0, 30.0));
+    }
 
     fn viewport() -> Viewport {
         Viewport::new(20.0).with_view_size(200.0, 100.0)

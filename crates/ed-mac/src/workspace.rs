@@ -109,6 +109,8 @@ pub struct View {
     pub path_copied_at: Option<std::time::Instant>,
     /// 検索バーを開いている間の、このタブの検索結果。
     pub find: Option<crate::find::FindResults>,
+    /// 直前の ⌘D で単語に広げた（単語単位で探した）結果の選択。今の選択と同じ間は ⌘D も単語単位で探す。
+    pub word_occurrences: Option<Selections>,
 }
 
 pub struct Tab {
@@ -184,6 +186,14 @@ impl Workspace {
 
     pub fn index_of(&self, id: TabId) -> Option<usize> {
         self.tabs.iter().position(|t| t.id == id)
+    }
+
+    /// 全タブの行の高さを変える（フォントの設定を変えた時）。
+    pub fn set_line_height(&mut self, line_height: f64) {
+        self.line_height = line_height;
+        for tab in &mut self.tabs {
+            tab.view.viewport = tab.view.viewport.with_line_height(line_height);
+        }
     }
 
     /// 全タブのビューの大きさを揃える。
@@ -379,7 +389,14 @@ impl Workspace {
                 pending_restore: None,
                 restore_requested: false,
             },
-            view: View { selections: Selections::caret(0), viewport, marked: None, path_copied_at: None, find: None },
+            view: View {
+                selections: Selections::caret(0),
+                viewport,
+                marked: None,
+                path_copied_at: None,
+                find: None,
+                word_occurrences: None,
+            },
         }
     }
 }
