@@ -14,7 +14,8 @@ Rust製の macOS 用テキストエディタ（Sublime Text 風）。設計は [
 - **M6 仕上げ: 完了（2026-12-04）** — マルチカーソル（⌘D・⌘K ⌘D・⌃⇧↑↓・⌘⇧L・⌘クリック・⌥ドラッグ）、設定とキーバインドの JSONC（⌘, で既定＝読み取り専用と自分のファイルを開き、保存で反映。続けて押すキーも可）、.app の組み立て・署名・公証・DMG のスクリプト（Developer ID での署名・公証まで確認済み）、自前の自動更新（GitHub Releases の latest.json・Ed25519・入れ替えて再起動）。設計との差と既知の制限は DESIGN.md 11章「実装上の補足（M6）」。
 - **最初のリリース v0.1.0: 公開（2026-12-04）** — GitHub Releases に DMG・zip・latest.json。Developer ID 署名・公証済み、自動更新の公開鍵を埋め込み。更新の秘密鍵は `~/.config/rimble-text/update-signing.key`（リポジトリには入れない）。次の版は Cargo.toml の `version` を上げ、`RIMBLE_UPDATE_KEY=~/.config/rimble-text/update-signing.key scripts/release.sh "メモ"` の後に表示される `gh release create` で公開する。
 - **配色: v0.2.0 で公開（2026-12-04）** — Sublime と同じ `.sublime-color-scheme`（組み込みは Rimble Dark・Rimble Light。globals だけ使う）、画面の部品の色は配色から作る、「配色をカスタマイズ…」、保存で反映。設計との差と既知の制限は DESIGN.md 11章「配色」。
-- 次: 未定（0.1.0 → 次の版での自動更新の通しの確認、UI 用フォントの分離など）。
+- **v0.2.1 公開（2026-12-04）** — フルスクリーンではタブを左端から並べる。0.2.0 →「アップデートを確認…」→ 0.2.1 の自動更新の通し（ダウンロード・入れ替え・再起動）を利用者が確認した。
+- 次: 未定（UI 用フォントの分離など）。
 - 手動確認手順: 編集とタブ [docs/manual-test-m1.md](docs/manual-test-m1.md)、日本語入力 [docs/manual-test-ime.md](docs/manual-test-ime.md)、未保存復元 [docs/manual-test-m2.md](docs/manual-test-m2.md)、文字コード [docs/manual-test-m3.md](docs/manual-test-m3.md)、大容量 [docs/manual-test-m4.md](docs/manual-test-m4.md)、JSON と検索 [docs/manual-test-m5.md](docs/manual-test-m5.md)、仕上げ [docs/manual-test-m6.md](docs/manual-test-m6.md)、配色 [docs/manual-test-colors.md](docs/manual-test-colors.md)
 
 ## 絶対ルール
