@@ -590,6 +590,12 @@ impl EditorView {
         state.set_view_size(self.bounds().size);
     }
 
+    /// フルスクリーンに入る・出る時（ウィンドウのデリゲートから）。タブ列の左端が変わる。
+    pub(crate) fn set_full_screen(&self, full_screen: bool) {
+        self.ivars().state.borrow_mut().full_screen = full_screen;
+        self.request_redraw();
+    }
+
     /// 状態が変わった後に呼ぶ。`reveal_cursor` ならキャレットが見えるようスクロールする。
     pub(crate) fn after_change(&self, reveal_cursor: bool) {
         if reveal_cursor {

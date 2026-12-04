@@ -76,6 +76,20 @@ define_class!(
 
     // SAFETY: 各メソッドのシグネチャはプロトコル定義と一致する。
     unsafe impl NSWindowDelegate for AppDelegate {
+        #[unsafe(method(windowWillEnterFullScreen:))]
+        fn window_will_enter_full_screen(&self, _notification: &NSNotification) {
+            if let Some(view) = self.ivars().view.get() {
+                view.set_full_screen(true);
+            }
+        }
+
+        #[unsafe(method(windowWillExitFullScreen:))]
+        fn window_will_exit_full_screen(&self, _notification: &NSNotification) {
+            if let Some(view) = self.ivars().view.get() {
+                view.set_full_screen(false);
+            }
+        }
+
         #[unsafe(method(windowWillClose:))]
         fn window_will_close(&self, _notification: &NSNotification) {
             if let Some(view) = self.ivars().view.get() {

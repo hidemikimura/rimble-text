@@ -42,6 +42,8 @@ pub struct Geometry {
     pub gutter_width: f64,
     /// ステータスバーの上に開いているパネル（検索バー）の高さ。0 なら閉じている。
     pub panel_height: f64,
+    /// タブ列の左端（`tab_bar::tabs_left`）。
+    pub tabs_left: f64,
 }
 
 impl Geometry {
@@ -49,11 +51,15 @@ impl Geometry {
         let digits = line_count.max(1).ilog10() as usize + 1;
         let gutter_width =
             (digits.max(MIN_GUTTER_DIGITS) as f64 * digit_width + GUTTER_PAD_LEFT + GUTTER_PAD_RIGHT).ceil();
-        Self { width, height, gutter_width, panel_height: 0.0 }
+        Self { width, height, gutter_width, panel_height: 0.0, tabs_left: crate::tab_bar::TABS_LEFT }
     }
 
     pub fn with_panel(self, panel_height: f64) -> Self {
         Self { panel_height, ..self }
+    }
+
+    pub fn with_tabs_left(self, tabs_left: f64) -> Self {
+        Self { tabs_left, ..self }
     }
 
     /// パネルの上端（ビュー座標）。

@@ -80,7 +80,8 @@ impl EditorView {
             Some(Drag::Tab(from)) => {
                 let to = {
                     let mut state = self.ivars().state.borrow_mut();
-                    let slots = tab_bar::layout(state.workspace.tabs().len(), self.bounds().size.width);
+                    let slots =
+                        tab_bar::layout(state.workspace.tabs().len(), self.bounds().size.width, state.tabs_left());
                     let to = tab_bar::drop_index(&slots, point.x);
                     state.workspace.move_tab(from, to);
                     to
@@ -116,7 +117,14 @@ impl EditorView {
         let width = self.bounds().size.width;
         let hit = {
             let state = self.ivars().state.borrow();
-            tab_bar::hit_test(&tab_bar::layout(state.workspace.tabs().len(), width), width, point.x, point.y)
+            let left = state.tabs_left();
+            tab_bar::hit_test(
+                &tab_bar::layout(state.workspace.tabs().len(), width, left),
+                width,
+                left,
+                point.x,
+                point.y,
+            )
         };
         match hit {
             TabHit::Tab(index) => {

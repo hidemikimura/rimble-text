@@ -76,7 +76,7 @@ RIMBLE_UPDATE_KEY=~/.rimble-update.key scripts/release.sh "メモ"
 
 | # | 操作 | 期待される結果 |
 | --- | --- | --- |
-| 30 | `cargo run` で起動した版で Rimble Text › アップデートを確認… | 「開発用のビルド（.app ではない）は自動更新できません」 |
+| 30 | `cargo run -p ed-app` で起動した版で Rimble Text › アップデートを確認… | 「開発用のビルド（.app ではない）は自動更新できません」 |
 | 31 | 鍵を埋め込んだ .app を起動し、リリースがまだない状態で「アップデートを確認…」 | 「サーバーが 404 を返しました」 |
 | 32 | その版を GitHub Releases に上げ（`release.sh` が表示する `gh release create …`）、同じ版で確認 | 「最新の版です」 |
 | 33 | Cargo.toml の版を上げて `release.sh` し、新しい版を上げてから古い版で確認 | 「Rimble Text X が出ています」。「ダウンロードして再起動」で終了し、新しい版が同じ場所で起動する。未保存のタブは戻る |

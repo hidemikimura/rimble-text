@@ -56,6 +56,8 @@ pub struct EditorState {
     pub occurrence: crate::multi_cursor::OccurrenceQueue,
     /// 今の配色（起動直後は組み込みの暗い配色。設定と一緒に I/O スレッドで作ったものに差し替える）。
     pub colors: crate::color_scheme::Colors,
+    /// ウィンドウがフルスクリーンか（信号機ボタンが隠れるのでタブを左に詰める）。
+    pub full_screen: bool,
 }
 
 impl EditorState {
@@ -86,6 +88,7 @@ impl EditorState {
             palette: None,
             occurrence: Default::default(),
             colors: Default::default(),
+            full_screen: false,
             settings: Settings::default(),
             indent: Settings::default().indent_unit(),
         }
@@ -99,6 +102,12 @@ impl EditorState {
         let lines = self.workspace.active().document.buffer.text().line_count();
         Geometry::new(self.view_size.width, self.view_size.height, lines, self.digit_width)
             .with_panel(self.panel_height)
+            .with_tabs_left(self.tabs_left())
+    }
+
+    /// タブ列の左端。
+    pub fn tabs_left(&self) -> f64 {
+        crate::tab_bar::tabs_left(self.full_screen)
     }
 
     pub fn set_view_size(&mut self, size: CGSize) {

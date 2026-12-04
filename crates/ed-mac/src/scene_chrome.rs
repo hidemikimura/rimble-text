@@ -37,7 +37,7 @@ pub fn gutter(p: &mut Painter<'_>, tab: &Tab) -> Result<(), AtlasError> {
 /// タブバー（不透明）。
 pub fn tab_bar(p: &mut Painter<'_>, workspace: &Workspace) -> Result<(), AtlasError> {
     p.rect(0.0, 0.0, p.geometry.width, TAB_BAR_HEIGHT, p.colors.bar);
-    let slots = tab_bar::layout(workspace.tabs().len(), p.geometry.width);
+    let slots = tab_bar::layout(workspace.tabs().len(), p.geometry.width, p.geometry.tabs_left);
     for (index, (tab, slot)) in workspace.tabs().iter().zip(&slots).enumerate() {
         tab_item(p, tab, slot, index == workspace.active_index())?;
     }
@@ -62,7 +62,7 @@ fn tab_item(p: &mut Painter<'_>, tab: &Tab, slot: &TabSlot, active: bool) -> Res
 
 /// タブ列の右の「＋」（新規タブ）。
 fn new_tab_button(p: &mut Painter<'_>, slots: &[TabSlot]) -> Result<(), AtlasError> {
-    let x = tab_bar::new_tab_button_x(slots, p.geometry.width);
+    let x = tab_bar::new_tab_button_x(slots, p.geometry.width, p.geometry.tabs_left);
     let height = TAB_BAR_HEIGHT - TAB_INSET_Y;
     let top = TAB_INSET_Y + (height - p.shaper.line_height) / 2.0;
     let layout = p.shaper.layout(NEW_TAB_MARK);

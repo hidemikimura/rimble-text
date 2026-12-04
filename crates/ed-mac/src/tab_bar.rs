@@ -4,6 +4,8 @@
 pub const TAB_BAR_HEIGHT: f64 = 36.0;
 /// 信号機ボタン（閉じる・最小化・拡大）を避ける左余白。
 pub const TABS_LEFT: f64 = 80.0;
+/// フルスクリーンでは信号機ボタンが隠れるので、タブを左端から並べる。
+pub const FULL_SCREEN_TABS_LEFT: f64 = 0.0;
 const TABS_RIGHT_PADDING: f64 = 8.0;
 const MIN_TAB_WIDTH: f64 = 90.0;
 const MAX_TAB_WIDTH: f64 = 220.0;
@@ -49,27 +51,33 @@ pub enum TabHit {
     Empty,
 }
 
-/// 各タブの位置。幅は均等割り（＋ボタンの分を除く）で、上限・下限に収める（溢れた分は右端で切れる）。
-pub fn layout(count: usize, bar_width: f64) -> Vec<TabSlot> {
+/// タブ列の左端（フルスクリーンかどうかで変わる）。
+pub fn tabs_left(full_screen: bool) -> f64 {
+    if full_screen { FULL_SCREEN_TABS_LEFT } else { TABS_LEFT }
+}
+
+/// 各タブの位置。`left` はタブ列の左端（`tabs_left`）。幅は均等割り（＋ボタンの分を除く）で、
+/// 上限・下限に収める（溢れた分は右端で切れる）。
+pub fn layout(count: usize, bar_width: f64, left: f64) -> Vec<TabSlot> {
     if count == 0 {
         return Vec::new();
     }
-    let available = (bar_width - TABS_LEFT - TABS_RIGHT_PADDING - NEW_TAB_WIDTH).max(0.0);
+    let available = (bar_width - left - TABS_RIGHT_PADDING - NEW_TAB_WIDTH).max(0.0);
     let width = (available / count as f64).clamp(MIN_TAB_WIDTH, MAX_TAB_WIDTH).floor();
-    (0..count).map(|i| TabSlot { x: TABS_LEFT + i as f64 * width, width }).collect()
+    (0..count).map(|i| TabSlot { x: left + i as f64 * width, width }).collect()
 }
 
 /// ＋ボタンの左端。タブが溢れていても右端からはみ出さない。
-pub fn new_tab_button_x(slots: &[TabSlot], bar_width: f64) -> f64 {
-    let after_tabs = slots.last().map_or(TABS_LEFT, |s| s.x + s.width);
-    after_tabs.min(bar_width - TABS_RIGHT_PADDING - NEW_TAB_WIDTH).max(TABS_LEFT)
+pub fn new_tab_button_x(slots: &[TabSlot], bar_width: f64, left: f64) -> f64 {
+    let after_tabs = slots.last().map_or(left, |s| s.x + s.width);
+    after_tabs.min(bar_width - TABS_RIGHT_PADDING - NEW_TAB_WIDTH).max(left)
 }
 
-pub fn hit_test(slots: &[TabSlot], bar_width: f64, x: f64, y: f64) -> TabHit {
+pub fn hit_test(slots: &[TabSlot], bar_width: f64, left: f64, x: f64, y: f64) -> TabHit {
     if !(0.0..TAB_BAR_HEIGHT).contains(&y) {
         return TabHit::Empty;
     }
-    let plus = new_tab_button_x(slots, bar_width);
+    let plus = new_tab_button_x(slots, bar_width, left);
     if (plus..plus + NEW_TAB_WIDTH).contains(&x) && y >= TAB_INSET_Y {
         return TabHit::NewTab;
     }
@@ -96,30 +104,40 @@ mod tests {
 
     #[test]
     fn tabs_share_width_within_limits() {
-        let slots = layout(2, 1000.0);
+        let slots = layout(2, 1000.0, TABS_LEFT);
         assert_eq!(slots[0].width, MAX_TAB_WIDTH);
         assert_eq!(slots[1].x, TABS_LEFT + MAX_TAB_WIDTH);
-        let slots = layout(20, 1000.0);
+        let slots = layout(20, 1000.0, TABS_LEFT);
         assert_eq!(slots[0].width, MIN_TAB_WIDTH);
-        let slots = layout(4, 600.0);
+        let slots = layout(4, 600.0, TABS_LEFT);
         assert_eq!(slots[0].width, ((600.0 - TABS_LEFT - TABS_RIGHT_PADDING - NEW_TAB_WIDTH) / 4.0_f64).floor());
-        let overflowing = layout(20, 1000.0);
-        assert_eq!(new_tab_button_x(&overflowing, 1000.0), 1000.0 - TABS_RIGHT_PADDING - NEW_TAB_WIDTH);
+        let overflowing = layout(20, 1000.0, TABS_LEFT);
+        assert_eq!(new_tab_button_x(&overflowing, 1000.0, TABS_LEFT), 1000.0 - TABS_RIGHT_PADDING - NEW_TAB_WIDTH);
     }
 
     #[test]
     fn hit_test_finds_tab_close_and_empty_space() {
-        let slots = layout(2, 1000.0);
-        assert_eq!(hit_test(&slots, 1000.0, TABS_LEFT + 10.0, 18.0), TabHit::Tab(0));
+        let slots = layout(2, 1000.0, TABS_LEFT);
+        assert_eq!(hit_test(&slots, 1000.0, TABS_LEFT, TABS_LEFT + 10.0, 18.0), TabHit::Tab(0));
         let close = slots[1].close_x() + 2.0;
-        assert_eq!(hit_test(&slots, 1000.0, close, 18.0), TabHit::Close(1));
-        assert_eq!(hit_test(&slots, 1000.0, 10.0, 18.0), TabHit::Empty);
-        assert_eq!(hit_test(&slots, 1000.0, 900.0, 18.0), TabHit::Empty);
+        assert_eq!(hit_test(&slots, 1000.0, TABS_LEFT, close, 18.0), TabHit::Close(1));
+        assert_eq!(hit_test(&slots, 1000.0, TABS_LEFT, 10.0, 18.0), TabHit::Empty);
+        assert_eq!(hit_test(&slots, 1000.0, TABS_LEFT, 900.0, 18.0), TabHit::Empty);
         let plus = TABS_LEFT + 2.0 * MAX_TAB_WIDTH;
-        assert_eq!(new_tab_button_x(&slots, 1000.0), plus);
-        assert_eq!(hit_test(&slots, 1000.0, plus + 4.0, 18.0), TabHit::NewTab);
-        assert_eq!(hit_test(&slots, 1000.0, TABS_LEFT + 10.0, 50.0), TabHit::Empty);
+        assert_eq!(new_tab_button_x(&slots, 1000.0, TABS_LEFT), plus);
+        assert_eq!(hit_test(&slots, 1000.0, TABS_LEFT, plus + 4.0, 18.0), TabHit::NewTab);
+        assert_eq!(hit_test(&slots, 1000.0, TABS_LEFT, TABS_LEFT + 10.0, 50.0), TabHit::Empty);
         assert_eq!(drop_index(&slots, TABS_LEFT + MAX_TAB_WIDTH * 1.5), 1);
         assert_eq!(drop_index(&slots, 0.0), 0);
+    }
+
+    #[test]
+    fn full_screen_moves_tabs_to_the_left_edge() {
+        let left = tabs_left(true);
+        let slots = layout(2, 1000.0, left);
+        assert_eq!(slots[0].x, FULL_SCREEN_TABS_LEFT);
+        assert_eq!(hit_test(&slots, 1000.0, left, 10.0, 18.0), TabHit::Tab(0), "左端もタブ");
+        assert_eq!(new_tab_button_x(&[], 1000.0, left), left);
+        assert_eq!(tabs_left(false), TABS_LEFT);
     }
 }

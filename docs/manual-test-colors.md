@@ -4,7 +4,7 @@
 
 ```bash
 mkdir -p /tmp/rimble-cfg
-RIMBLE_CONFIG_DIR=/tmp/rimble-cfg cargo run --release
+RIMBLE_CONFIG_DIR=/tmp/rimble-cfg cargo run --release -p ed-app
 ```
 
 | # | 操作 | 期待される結果 |

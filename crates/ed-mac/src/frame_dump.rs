@@ -145,8 +145,13 @@ fn send_debug_action(action: &str) {
     }
     crate::editor_actions::with_view(|view| {
         let target: &objc2::runtime::AnyObject = view;
-        // SAFETY: 送るのはエディタビューが実装する、送り手を1つ受け取るアクション（環境変数で指定したもの）。
-        unsafe { app.sendAction_to_from(objc2::runtime::Sel::register(&name), Some(target), None) };
+        let selector = objc2::runtime::Sel::register(&name);
+        // SAFETY: respondsToSelector: は NSObject のメソッドで、セレクタを1つ受け取り BOOL を返す。
+        let responds: bool = unsafe { objc2::msg_send![target, respondsToSelector: selector] };
+        // ビューが受けないアクション（toggleFullScreen: など）は送り先を指定せず、レスポンダチェーン（ウィンドウ）へ送る。
+        let to = if responds { Some(target) } else { None };
+        // SAFETY: 送るのは送り手を1つ受け取るアクション（環境変数で指定したもの）。
+        unsafe { app.sendAction_to_from(selector, to, None) };
     });
 }
 
