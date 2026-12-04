@@ -18,6 +18,8 @@ Rust製の macOS 用テキストエディタ（Sublime Text 風）。設計は [
 - 次: 未定（UI 用フォントの分離など）。
 - 手動確認手順: 編集とタブ [docs/manual-test-m1.md](docs/manual-test-m1.md)、日本語入力 [docs/manual-test-ime.md](docs/manual-test-ime.md)、未保存復元 [docs/manual-test-m2.md](docs/manual-test-m2.md)、文字コード [docs/manual-test-m3.md](docs/manual-test-m3.md)、大容量 [docs/manual-test-m4.md](docs/manual-test-m4.md)、JSON と検索 [docs/manual-test-m5.md](docs/manual-test-m5.md)、仕上げ [docs/manual-test-m6.md](docs/manual-test-m6.md)、配色 [docs/manual-test-colors.md](docs/manual-test-colors.md)
 
+作業の手順は `.claude/skills/` の skill にまとめてある: 機能の仕上げ `rimble-feature-done`、画面の確認 `rimble-visual-check`、設定・コマンドの追加 `rimble-add-setting-or-command`、リリース `rimble-release`。
+
 ## 絶対ルール
 
 - メインスレッドでファイルI/OとO(n)処理をしない。
