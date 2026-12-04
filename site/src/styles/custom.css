@@ -1,0 +1,19 @@
+/* アクセントは琥珀色（ロゴと合わせる）。Starlight の色の変数を上書きする。 */
+:root {
+	--sl-color-accent-low: #3b2a06;
+	--sl-color-accent: #d97706;
+	--sl-color-accent-high: #fde68a;
+}
+:root[data-theme='light'] {
+	--sl-color-accent-low: #fef3c7;
+	--sl-color-accent: #b45309;
+	--sl-color-accent-high: #78350f;
+}
+/* 日本語の本文は少し行間を広げる。 */
+.sl-markdown-content {
+	line-height: 1.85;
+}
+kbd {
+	font-family: var(--sl-font-system);
+	white-space: nowrap;
+}

@@ -45,6 +45,7 @@ scripts/bench-startup.sh 10               # 起動→最初のフレーム表示
 scripts/make-large-file.sh out.log 10     # 確認用の大きなファイル（GB 指定。LONG_LINE=1 で末尾に100MBの1行を足す）
 cargo run --release -p ed-io --example large_file -- <file> [save-to]   # 開く・先頭表示・挿入・保存の時間と常駐メモリ
 cargo run --release -p ed-search --example search_file -- <file> <文字列|re:正規表現> [置換]   # 検索・すべて置換の時間と常駐メモリ
+npm --prefix site run dev                 # ドキュメントサイト（site/、Astro Starlight）を http://localhost:4321 で確かめる。公開は docs/deploy-site.md
 scripts/release.sh [メモ]                 # .app → 署名 →（Developer ID なら）公証 → zip・DMG・latest.json を target/release-artifacts/<版>/ へ
 scripts/bundle.sh / sign.sh / make-dmg.sh / notarize.sh   # release.sh の各段（単独でも使える。使い方は各スクリプトの先頭）
 cargo run --release -p ed-update --bin rimble-update-sign -- keygen <秘密鍵ファイル>   # 自動更新の署名鍵（秘密鍵はリポジトリに入れない）
@@ -82,6 +83,7 @@ os_signpost は Instruments の Points of Interest（サブシステム `io.rimb
 | ed-search | M5 実装。`Query`・`Matcher`（regex::bytes。リテラルはエスケープ、単語単位は `\b(?:…)\b`）、`find_all`（`scan.rs`: 4MB の窓を pread で読む。64KB の重なり）、`find_first`（⌘D 用。受け入れる最初の一致）、`replace_all`（`Text::replace_ranges` で新しいテキスト）、`expand_one` |
 | ed-update | M6 実装。`Manifest`（latest.json。版・https の URL・SHA-256・署名・メモ）、`Version`、`signed_message`（接頭辞・版・SHA-256）、`verify`・`check_archive`・`sign_manifest`、16進の鍵と署名。バイナリ `rimble-update-sign` |
 | ed-cli | 雛形のみ |
+| site/（クレートではない） | ドキュメントサイト。Astro Starlight・日本語。ページは `site/src/content/docs/`、サイドバーは `site/astro.config.mjs`。Cloudflare Pages の GitHub 連携で rimble-text.io に公開（`docs/deploy-site.md`）。機能を変えたらここも直す |
 | ed-mac | AppKit シェル・描画・入力・タブ |
 | ed-app | バイナリ `rimble-text` |
 

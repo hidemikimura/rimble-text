@@ -1,0 +1,41 @@
+---
+title: Rimble Text
+description: Rust 製の macOS 用テキストエディタ。速く、大きなファイルも開け、未保存の編集を失わない。
+template: splash
+hero:
+  tagline: 一瞬で起動し、10GB のファイルも開け、未保存の編集を失わない。Rust で書いた macOS 用のテキストエディタです。
+  image:
+    file: ../../assets/logo.svg
+  actions:
+    - text: ダウンロード
+      link: https://github.com/hidemikimura/rimble-text/releases/latest
+      icon: download
+      variant: primary
+    - text: はじめに
+      link: /guide/introduction/
+      icon: right-arrow
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+<CardGrid>
+	<Card title="一瞬で起動" icon="rocket">
+		起動から最初の画面まで約0.1秒。描画は CoreText と Metal で自前で行い、使わない機能は必要になるまで初期化しません。
+	</Card>
+	<Card title="10GB のファイルも" icon="document">
+		ファイルを丸ごと読み込まずに開くので、10GB のログでも約2秒で編集できます。メモリはファイルの大きさに比例しません。
+	</Card>
+	<Card title="未保存の編集を失わない" icon="approve-check">
+		終了時に「保存しますか？」と聞きません。未保存のタブは次に起動した時にそのまま戻ります。強制終了しても、失うのは直近の数十秒分だけです。
+	</Card>
+	<Card title="日本語の文字コード" icon="translate">
+		Shift_JIS・EUC-JP・ISO-2022-JP・UTF-16 などを自動で判定して開き、同じ文字コードで保存します。
+	</Card>
+	<Card title="複数カーソル" icon="list-format">
+		⌘D で次の出現を選択に足し、まとめて書き換え。⌥ドラッグの矩形選択や ⌘⇧L の行への分割もできます。
+	</Card>
+	<Card title="JSON と検索" icon="magnifier">
+		100MB の JSON を1秒かからずに整形・圧縮。正規表現の検索・置換は 10GB でも画面を止めません。
+	</Card>
+</CardGrid>
