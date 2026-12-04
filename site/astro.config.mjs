@@ -2,7 +2,7 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
-// Rimble Text のドキュメントサイト。Cloudflare Pages（rimble-text.io）で公開する。
+// Rimble Text のドキュメントサイト。Cloudflare Workers の静的アセット（rimble-text.io）で公開する。
 export default defineConfig({
 	site: 'https://rimble-text.io',
 	integrations: [

@@ -1,4 +1,4 @@
-# Cloudflare Pages の応答ヘッダー。
+# Cloudflare（Workers の静的アセット）の応答ヘッダー。
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin

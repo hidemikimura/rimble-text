@@ -83,7 +83,7 @@ os_signpost は Instruments の Points of Interest（サブシステム `io.rimb
 | ed-search | M5 実装。`Query`・`Matcher`（regex::bytes。リテラルはエスケープ、単語単位は `\b(?:…)\b`）、`find_all`（`scan.rs`: 4MB の窓を pread で読む。64KB の重なり）、`find_first`（⌘D 用。受け入れる最初の一致）、`replace_all`（`Text::replace_ranges` で新しいテキスト）、`expand_one` |
 | ed-update | M6 実装。`Manifest`（latest.json。版・https の URL・SHA-256・署名・メモ）、`Version`、`signed_message`（接頭辞・版・SHA-256）、`verify`・`check_archive`・`sign_manifest`、16進の鍵と署名。バイナリ `rimble-update-sign` |
 | ed-cli | 雛形のみ |
-| site/（クレートではない） | ドキュメントサイト。Astro Starlight・日本語。ページは `site/src/content/docs/`、サイドバーは `site/astro.config.mjs`。Cloudflare Pages の GitHub 連携で rimble-text.io に公開（`docs/deploy-site.md`）。機能を変えたらここも直す |
+| site/（クレートではない） | ドキュメントサイト。Astro Starlight・日本語。ページは `site/src/content/docs/`、サイドバーは `site/astro.config.mjs`。Cloudflare Workers（静的アセット、`site/wrangler.jsonc`）の GitHub 連携で rimble-text.io に公開（`docs/deploy-site.md`）。機能を変えたらここも直す |
 | ed-mac | AppKit シェル・描画・入力・タブ |
 | ed-app | バイナリ `rimble-text` |
 

@@ -1,0 +1,13 @@
+// Cloudflare Workers（静的アセット）での公開設定。手順は docs/deploy-site.md。
+// ビルドした site/dist をそのまま配る（Worker のコードはない）。
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "rimble-text",
+	"compatibility_date": "2026-12-01",
+	"assets": {
+		"directory": "./dist",
+		// 見つからないパスは dist/404.html（日本語の 404 ページ）を返す。
+		"not_found_handling": "404-page",
+		"html_handling": "auto-trailing-slash"
+	}
+}
