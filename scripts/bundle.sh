@@ -29,6 +29,13 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/rimble-text "$APP/Contents/MacOS/rimble-text"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
+# アイコン: Icon Composer の書類（assets/AppIcon.icon）を actool で Assets.car と AppIcon.icns にする。
+# 編集は Xcode に入っている Icon Composer で assets/AppIcon.icon を開いて行う。
+xcrun actool assets/AppIcon.icon --compile "$APP/Contents/Resources" --platform macosx \
+    --minimum-deployment-target 26.7 --app-icon AppIcon \
+    --output-partial-info-plist "$OUT/AppIcon.partial.plist" >/dev/null
+rm -f "$OUT/AppIcon.partial.plist"
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -36,6 +43,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <dict>
 	<key>CFBundleDevelopmentRegion</key><string>ja</string>
 	<key>CFBundleExecutable</key><string>rimble-text</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>CFBundleIconName</key><string>AppIcon</string>
 	<key>CFBundleIdentifier</key><string>io.rimble-text.RimbleText</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 	<key>CFBundleName</key><string>Rimble Text</string>

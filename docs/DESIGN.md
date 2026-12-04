@@ -327,7 +327,7 @@ M0で最大のリスク（自前描画とIME）を先に潰し、M5で必須7機
 
 - `scripts/bundle.sh`（.app の組み立て。Info.plist に版・更新情報の URL・公開鍵を書く）、`sign.sh`（Developer ID → Apple Development → アドホックの順に証明書を探す。Hardened Runtime）、`make-dmg.sh`、`notarize.sh`（notarytool と stapler）、`release.sh`（全部を通し、GitHub Releases へ上げるコマンドを表示する。アップロードはしない）。
 - 証明書が Developer ID で、公証の認証情報（`notarytool store-credentials`）があれば、`release.sh` が .app と DMG の公証と添付まで行う。2026-12-04 に Developer ID（チーム UG332QSGD2）で署名し、.app と DMG の公証・添付まで通した（初回の公証は Apple 側で約3時間かかった）。
-- アイコンはまだない（汎用のアイコンになる）。
+- アイコンは Icon Composer の書類 `assets/AppIcon.icon`（琥珀色の R をガラスの層にし、暗い背景に置く）。`bundle.sh` が actool で `Assets.car`（macOS 26 の形式。ライト・ダーク・色合いの表示に対応）と `AppIcon.icns` にして入れる。編集は Xcode の Icon Composer で開いて行う。
 
 自動更新
 
