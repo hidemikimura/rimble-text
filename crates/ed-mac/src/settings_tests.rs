@@ -3,12 +3,18 @@ use super::*;
 #[test]
 fn the_default_file_matches_the_default_values() {
     let defaults = parse_object(DEFAULT_SETTINGS).unwrap();
-    let mut settings = Settings { font_size: 1.0, tab_size: 1, check_for_updates: false, ..Settings::default() };
+    let mut settings = Settings {
+        font_size: 1.0,
+        tab_size: 1,
+        check_for_updates: false,
+        color_scheme: String::new(),
+        ..Settings::default()
+    };
     for (key, value) in &defaults {
         apply(&mut settings, key, value).unwrap();
     }
     assert_eq!(settings, Settings::default());
-    assert_eq!(defaults.len(), 7);
+    assert_eq!(defaults.len(), 8);
 }
 
 #[test]
@@ -44,4 +50,14 @@ fn syntax_errors_point_at_the_line_and_column() {
     assert_eq!(loaded.problems.len(), 1);
     assert!(loaded.problems[0].starts_with("2 行 "), "{}", loaded.problems[0]);
     assert_eq!(load(Some("[1]")).problems, vec!["最上位は { } で囲んだオブジェクトにしてください".to_owned()]);
+}
+
+#[test]
+fn color_scheme_takes_a_file_name() {
+    let loaded = load(Some(r#"{ "color_scheme": "Packages/User/Rimble Light" }"#));
+    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+    assert_eq!(loaded.settings.color_scheme, "Rimble Light.sublime-color-scheme");
+    let loaded = load(Some(r#"{ "color_scheme": "" }"#));
+    assert_eq!(loaded.problems.len(), 1);
+    assert_eq!(loaded.settings.color_scheme, crate::color_scheme::DEFAULT_SCHEME);
 }

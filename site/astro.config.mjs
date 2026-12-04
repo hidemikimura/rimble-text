@@ -43,6 +43,7 @@ export default defineConfig({
 					items: [
 						{ label: '設定', slug: 'settings/settings' },
 						{ label: 'キーバインド', slug: 'settings/keymap' },
+						{ label: '配色', slug: 'settings/color-scheme' },
 					],
 				},
 				{

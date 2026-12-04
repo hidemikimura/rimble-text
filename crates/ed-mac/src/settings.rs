@@ -28,6 +28,8 @@ pub struct Settings {
     pub json_indent: Indent,
     pub session_flush_seconds: f64,
     pub check_for_updates: bool,
+    /// 配色のファイル名（`color_scheme::file_name` で整えたもの）。
+    pub color_scheme: String,
 }
 
 impl Default for Settings {
@@ -41,6 +43,7 @@ impl Default for Settings {
             json_indent: Indent::Tab,
             session_flush_seconds: 30.0,
             check_for_updates: true,
+            color_scheme: crate::color_scheme::DEFAULT_SCHEME.to_owned(),
         }
     }
 }
@@ -99,6 +102,10 @@ fn apply(settings: &mut Settings, key: &str, value: &Value) -> Result<(), String
                 number_in(value, FLUSH_SECONDS_RANGE).ok_or_else(|| wrong("1〜3600 の数"))?;
         }
         "check_for_updates" => settings.check_for_updates = value.as_bool().ok_or_else(|| wrong("true か false"))?,
+        "color_scheme" => {
+            let name = value.as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| wrong("配色のファイル名"))?;
+            settings.color_scheme = crate::color_scheme::file_name(name);
+        }
         _ => return Err(format!("「{key}」という設定はありません")),
     }
     Ok(())

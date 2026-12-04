@@ -13,8 +13,9 @@ Rust製の macOS 用テキストエディタ（Sublime Text 風）。設計は [
 - **M5 JSONと検索: 完了（2026-12-04）** — ストリーミングの JSON 整形・圧縮（JSONC は `.jsonc` のみ、インデントはタブ）、検索バー（正規表現・大文字小文字・単語、次／前、置換、すべて置換、すべて選択、ハイライト）、コマンドパレット（メニューから候補を作る）。検索・整形は計算用スレッド。10GB の検索は約2秒。必須7機能が揃った。設計との差と既知の制限は DESIGN.md 8章「実装上の補足（M5）」。
 - **M6 仕上げ: 完了（2026-12-04）** — マルチカーソル（⌘D・⌘K ⌘D・⌃⇧↑↓・⌘⇧L・⌘クリック・⌥ドラッグ）、設定とキーバインドの JSONC（⌘, で既定＝読み取り専用と自分のファイルを開き、保存で反映。続けて押すキーも可）、.app の組み立て・署名・公証・DMG のスクリプト（Developer ID での署名・公証まで確認済み）、自前の自動更新（GitHub Releases の latest.json・Ed25519・入れ替えて再起動）。設計との差と既知の制限は DESIGN.md 11章「実装上の補足（M6）」。
 - **最初のリリース v0.1.0: 公開（2026-12-04）** — GitHub Releases に DMG・zip・latest.json。Developer ID 署名・公証済み、自動更新の公開鍵を埋め込み。更新の秘密鍵は `~/.config/rimble-text/update-signing.key`（リポジトリには入れない）。次の版は Cargo.toml の `version` を上げ、`RIMBLE_UPDATE_KEY=~/.config/rimble-text/update-signing.key scripts/release.sh "メモ"` の後に表示される `gh release create` で公開する。
+- **配色: 実装（2026-12-04、未リリース）** — Sublime と同じ `.sublime-color-scheme`（組み込みは Rimble Dark・Rimble Light。globals だけ使う）、画面の部品の色は配色から作る、「配色をカスタマイズ…」、保存で反映。設計との差と既知の制限は DESIGN.md 11章「配色」。
 - 次: 未定（0.1.0 → 次の版での自動更新の通しの確認、UI 用フォントの分離など）。
-- 手動確認手順: 編集とタブ [docs/manual-test-m1.md](docs/manual-test-m1.md)、日本語入力 [docs/manual-test-ime.md](docs/manual-test-ime.md)、未保存復元 [docs/manual-test-m2.md](docs/manual-test-m2.md)、文字コード [docs/manual-test-m3.md](docs/manual-test-m3.md)、大容量 [docs/manual-test-m4.md](docs/manual-test-m4.md)、JSON と検索 [docs/manual-test-m5.md](docs/manual-test-m5.md)、仕上げ [docs/manual-test-m6.md](docs/manual-test-m6.md)
+- 手動確認手順: 編集とタブ [docs/manual-test-m1.md](docs/manual-test-m1.md)、日本語入力 [docs/manual-test-ime.md](docs/manual-test-ime.md)、未保存復元 [docs/manual-test-m2.md](docs/manual-test-m2.md)、文字コード [docs/manual-test-m3.md](docs/manual-test-m3.md)、大容量 [docs/manual-test-m4.md](docs/manual-test-m4.md)、JSON と検索 [docs/manual-test-m5.md](docs/manual-test-m5.md)、仕上げ [docs/manual-test-m6.md](docs/manual-test-m6.md)、配色 [docs/manual-test-colors.md](docs/manual-test-colors.md)
 
 ## 絶対ルール
 
@@ -98,6 +99,7 @@ ed-mac の主なファイル:
 - JSON・検索・パレット: `compute_worker.rs`（計算用スレッド。JSON・検索・すべて置換。最初に使う時に起こす）、`json_format.rs`／`json_actions.rs`（整形する範囲・設定、応答の振り分け）、`find.rs`（検索結果・次／前・件数・`FindSession`）、`find_bar.rs`（AppKit の部品）、`find_actions.rs`、`palette.rs`（あいまい検索・状態・配置）、`palette_actions.rs`（メニューから候補を集めて実行）
 - マルチカーソル: `multi_cursor.rs`（⌘D の条件と追加・スキップ、`OccurrenceQueue`、⌃⇧↑↓、⌘⇧L、矩形選択、`word_range`。テストあり）、`multi_cursor_actions.rs`（選択メニューのアクション、⌘D の結果の受け取り、⌥ドラッグ）
 - 設定とキーバインド: `settings.rs`（`Settings`・JSONC の読み取り `parse_jsonc`。既定は `default_settings.jsonc` を埋め込み）、`keymap.rs`（`Stroke`・`Keymap::lookup`/`menu_key`。既定は `default_keymap.jsonc`）、`config_files.rs`（置き場所・読み取り専用の判定・保存で読み直すファイル）、`config_io.rs`（I/O スレッドで既定のファイルを書き出す・読む）、`config_actions.rs`（反映・⌘, で開く）、`key_bindings.rs`（続けて押すキーとメニューにない割り当ての実行）。読み取り専用のタブは `EditorState::writable_tab` が `None` を返す（編集の経路はすべてこれを通す）
+- 配色: `color.rs`（色の書き方の読み取り `parse_color`。テストは `color_tests.rs`）、`color_names.rs`（CSS の色名）、`color_scheme.rs`（`Colors`・組み込みと利用者のファイルの重ね合わせ `load`・画面の部品の色。組み込みは同じ場所の `Rimble Dark.sublime-color-scheme`／`Rimble Light.sublime-color-scheme` を埋め込み。テストは `color_scheme_tests.rs`）。色は `EditorState::colors` にあり、`Painter::colors` で描画へ渡す
 - 自動更新: `update_check.rs`（Info.plist からの設定、署名の確認と版の比較、展開、入れ替えスクリプト。テストあり）、`update_net.rs`（NSURLSession）、`update_actions.rs`（アップデートを確認…、起動10秒後の確認）
 - I/O: `io_worker.rs`（I/O 専用スレッド。起動時にセッションを読むため `run()` の最初で起こし、結果はメインキューへ戻す）、`persistence.rs`（セッション書き出しの予約・flush・起動時の復元・通知・クローン容量の上限）、`dialogs.rs`、`pasteboard.rs`
 

@@ -1,0 +1,27 @@
+// Rimble Text の組み込みの明るい配色（読み取り専用）。
+// 変えたい色だけを、設定ファイルの置き場所の同じ名前のファイルに書くと上書きできる（配色をカスタマイズ…）。
+{
+	"name": "Rimble Light",
+	"variables": {
+		"background": "#fbfaf8",
+		"foreground": "#24292f",
+		"amber": "#c2620a",
+		"blue": "#3b82f6",
+		"gold": "#f0b429",
+		"grey": "#9ba1a9",
+		"dark-grey": "#3d434b",
+	},
+	"globals": {
+		"background": "var(background)",
+		"foreground": "var(foreground)",
+		"caret": "var(amber)",
+		"accent": "var(amber)",
+		"line_highlight": "color(black alpha(0.04))",
+		"selection": "color(var(blue) alpha(0.22))",
+		"find_highlight": "color(var(gold) alpha(0.45))",
+		"gutter": "color(var(background) blend(black 97%))",
+		"gutter_foreground": "var(grey)",
+		"gutter_foreground_highlight": "var(dark-grey)",
+	},
+	"rules": [],
+}

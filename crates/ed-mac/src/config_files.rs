@@ -12,6 +12,8 @@ pub const DEFAULT_SETTINGS_FILE: &str = "Default Settings.jsonc";
 pub const USER_SETTINGS_FILE: &str = "Settings.jsonc";
 pub const DEFAULT_KEYMAP_FILE: &str = "Default Keymap.jsonc";
 pub const USER_KEYMAP_FILE: &str = "Keymap.jsonc";
+/// 組み込みの配色を書き出すフォルダ（読み取り専用のタブで開く）。利用者の配色は設定ファイルと同じ場所に置く。
+pub const DEFAULT_SCHEME_DIR: &str = "Default Color Schemes";
 
 /// 設定ファイルを置くディレクトリ（環境変数がなければ Application Support の下）。
 pub fn config_dir() -> &'static Path {
@@ -33,14 +35,24 @@ pub fn path(file: &str) -> PathBuf {
 
 /// 既定の設定・既定のキーバインドのファイル（読み取り専用のタブで開く）か。
 pub fn is_read_only(path: &Path) -> bool {
-    path.parent() == Some(config_dir())
-        && path.file_name().is_some_and(|name| name == DEFAULT_SETTINGS_FILE || name == DEFAULT_KEYMAP_FILE)
+    let default_file =
+        path.file_name().is_some_and(|name| name == DEFAULT_SETTINGS_FILE || name == DEFAULT_KEYMAP_FILE);
+    let default_scheme = path.parent() == Some(&config_dir().join(DEFAULT_SCHEME_DIR)) && is_color_scheme(path);
+    (path.parent() == Some(config_dir()) && default_file) || default_scheme
+}
+
+fn is_color_scheme(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == crate::color_scheme::EXTENSION)
 }
 
 /// 保存すると読み直すファイルか（利用者の設定・キーバインド）。
 pub fn reload_kind(path: &Path) -> Option<ConfigKind> {
     if path.parent() != Some(config_dir()) {
         return None;
+    }
+    if is_color_scheme(path) {
+        // 配色は設定の一部として読み直す。
+        return Some(ConfigKind::Settings);
     }
     match path.file_name()?.to_str()? {
         USER_SETTINGS_FILE => Some(ConfigKind::Settings),
@@ -68,5 +80,11 @@ mod tests {
         assert_eq!(reload_kind(&path(USER_SETTINGS_FILE)), Some(ConfigKind::Settings));
         assert_eq!(reload_kind(&path(USER_KEYMAP_FILE)), Some(ConfigKind::Keymap));
         assert_eq!(reload_kind(&path(DEFAULT_SETTINGS_FILE)), None);
+        let builtin = config_dir().join(DEFAULT_SCHEME_DIR).join("Rimble Dark.sublime-color-scheme");
+        assert!(is_read_only(&builtin));
+        assert_eq!(reload_kind(&builtin), None, "組み込みの配色の写しは保存しても読み直さない");
+        let mine = path("Rimble Dark.sublime-color-scheme");
+        assert!(!is_read_only(&mine));
+        assert_eq!(reload_kind(&mine), Some(ConfigKind::Settings));
     }
 }

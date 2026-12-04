@@ -3,6 +3,9 @@
 //! テキストは ed-core のバッファ、ファイル I/O は ed-io を I/O スレッドで使う。
 
 mod app;
+mod color;
+mod color_names;
+mod color_scheme;
 mod commands;
 mod compute_worker;
 mod config_actions;

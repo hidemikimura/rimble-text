@@ -87,6 +87,10 @@ pub enum IoRequest {
     PrepareConfig {
         kind: ConfigKind,
     },
+    /// 「配色をカスタマイズ…」で開く配色のファイルを用意する（`setting` は設定の `color_scheme`）。
+    PrepareColorScheme {
+        setting: String,
+    },
 }
 
 pub struct SessionLoad {
@@ -134,7 +138,8 @@ pub enum IoResponse {
     /// `LoadConfig` の結果を `reply` へ送った。
     ConfigLoaded,
     /// 開く設定ファイル（既定, 利用者）。
-    ConfigPrepared(Result<(PathBuf, PathBuf), String>),
+    /// 開くファイル（既定・利用者の順）。
+    ConfigPrepared(Result<Vec<PathBuf>, String>),
 }
 
 /// 改行コードを変換した全文。`segment` を追記バッファの `base` から足すと `text` が参照する内容になる。
@@ -266,6 +271,9 @@ impl Worker {
                 reply.send(config_io::load(kind)).is_ok().then_some(IoResponse::ConfigLoaded)
             }
             IoRequest::PrepareConfig { kind } => Some(IoResponse::ConfigPrepared(config_io::prepare(kind))),
+            IoRequest::PrepareColorScheme { setting } => {
+                Some(IoResponse::ConfigPrepared(config_io::prepare_color_scheme(&setting)))
+            }
         }
     }
 

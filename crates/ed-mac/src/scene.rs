@@ -7,6 +7,7 @@ use std::ops::Range;
 
 use ed_core::{Selection, Text};
 
+use crate::color_scheme::Colors;
 use crate::glyph_atlas::{AtlasError, GlyphAtlas, GlyphKey};
 use crate::ime::{DisplayLine, ImeDocument};
 use crate::long_line;
@@ -32,14 +33,6 @@ const UNDERLINE_THIN: f64 = 1.0;
 const UNDERLINE_THICK: f64 = 2.0;
 /// ベースラインから下線までの距離。
 const UNDERLINE_OFFSET: f64 = 3.0;
-
-pub const BACKGROUND: [f64; 4] = [0.13, 0.14, 0.16, 1.0];
-pub const TEXT_COLOR: [f32; 4] = [0.86, 0.87, 0.89, 1.0];
-const CARET_COLOR: [f32; 4] = [0.98, 0.80, 0.30, 1.0];
-const CURRENT_LINE_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 0.05];
-const SELECTION_COLOR: [f32; 4] = [0.30, 0.42, 0.62, 0.55];
-const MATCH_COLOR: [f32; 4] = [0.85, 0.65, 0.20, 0.35];
-const UNDERLINE_COLOR: [f32; 4] = [0.86, 0.87, 0.89, 0.9];
 
 /// ビュー全体の配置。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -90,6 +83,7 @@ pub struct Painter<'a> {
     pub atlas: &'a mut GlyphAtlas,
     pub scale: f64,
     pub geometry: Geometry,
+    pub colors: &'a Colors,
 }
 
 impl Painter<'_> {
@@ -181,7 +175,7 @@ fn text_line(p: &mut Painter<'_>, tab: &Tab, marks: &Marks<'_>, line: usize) -> 
     let range = text.line_range(line);
     let top = TEXT_TOP + viewport.line_top(line);
     if selections.iter().any(|s| range.contains(&s.head) || s.head == range.end) {
-        p.rect(0.0, top, p.geometry.width, p.shaper.line_height, CURRENT_LINE_COLOR);
+        p.rect(0.0, top, p.geometry.width, p.shaper.line_height, p.colors.line_highlight);
     }
     let widths = p.shaper.char_widths();
     let visible = viewport.scroll_x..viewport.scroll_x + p.geometry.text_area_size().0;
@@ -213,14 +207,14 @@ struct SpanView<'a> {
 
 fn draw_span(p: &mut Painter<'_>, tab: &Tab, marks: &Marks<'_>, v: &SpanView<'_>) -> Result<(), AtlasError> {
     let selections = marks.selections;
-    range_rects(p, marks.matches.iter().cloned(), MATCH_COLOR, v);
-    range_rects(p, selections.iter().filter(|s| !s.is_empty()).map(Selection::range), SELECTION_COLOR, v);
-    p.glyphs(v.layout, v.origin_x, v.top, TEXT_COLOR, f64::INFINITY)?;
+    range_rects(p, marks.matches.iter().cloned(), p.colors.find_highlight, v);
+    range_rects(p, selections.iter().filter(|s| !s.is_empty()).map(Selection::range), p.colors.selection, v);
+    p.glyphs(v.layout, v.origin_x, v.top, p.colors.foreground, f64::INFINITY)?;
     underlines(p, v.layout, v.display, v.origin_x, v.top);
     let primary_head = tab.view.selections.primary().head;
     for sel in selections.iter().filter(|s| long_line::caret_in(&v.span, v.line, s.head)) {
         let byte = caret_display_byte(tab, v.display, sel, primary_head);
-        p.rect(v.origin_x + v.layout.x_for_byte(byte), v.top, CARET_WIDTH, p.shaper.line_height, CARET_COLOR);
+        p.rect(v.origin_x + v.layout.x_for_byte(byte), v.top, CARET_WIDTH, p.shaper.line_height, p.colors.caret);
     }
     Ok(())
 }
@@ -266,7 +260,7 @@ fn underlines(p: &mut Painter<'_>, layout: &LineLayout, display: &DisplayLine, o
         if let Some(range) = range {
             let x0 = layout.x_for_byte(range.start);
             let x1 = layout.x_for_byte(range.end);
-            p.rect(origin_x + x0, y, x1 - x0, thickness, UNDERLINE_COLOR);
+            p.rect(origin_x + x0, y, x1 - x0, thickness, p.colors.underline);
         }
     }
 }
@@ -292,7 +286,7 @@ mod tests {
 
     #[test]
     fn rect_snaps_to_pixels_and_keeps_minimum_size() {
-        let r = rect(2.0, 1.2, 3.0, 0.1, 0.1, CARET_COLOR);
+        let r = rect(2.0, 1.2, 3.0, 0.1, 0.1, [1.0, 0.8, 0.3, 1.0]);
         assert_eq!(r.pos, [2.0, 6.0]);
         assert_eq!(r.size, [1.0, 1.0]);
         assert_eq!(r.kind, KIND_SOLID);

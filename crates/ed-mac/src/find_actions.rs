@@ -18,7 +18,8 @@ use crate::workspace::TabId;
 impl EditorView {
     fn find_bar(&self) -> &FindBar {
         self.ivars().find_bar.get_or_init(|| {
-            let bar = FindBar::new(self.mtm(), self, self.bounds().size.width);
+            let dark = self.ivars().state.borrow().colors.dark;
+            let bar = FindBar::new(self.mtm(), self, self.bounds().size.width, dark);
             bar.container.setHidden(true);
             self.addSubview(&bar.container);
             bar

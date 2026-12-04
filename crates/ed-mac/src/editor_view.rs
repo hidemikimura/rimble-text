@@ -389,6 +389,11 @@ define_class!(
             self.open_config(ConfigKind::Keymap);
         }
 
+        #[unsafe(method(customizeColorScheme:))]
+        fn customize_color_scheme_action(&self, _sender: Option<&AnyObject>) {
+            self.customize_color_scheme();
+        }
+
         /// Cmd+1〜9。メニュー項目の tag が番号（9 は最後のタブ）。
         #[unsafe(method(selectTabByNumber:))]
         fn select_tab_by_number_action(&self, sender: Option<&AnyObject>) {

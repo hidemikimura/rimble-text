@@ -7,9 +7,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSAutoresizingMaskOptions, NSButton,
-    NSButtonType, NSColor, NSControlSize, NSControlStateValueOff, NSControlStateValueOn, NSFont, NSLineBreakMode,
-    NSTextField, NSTextFieldDelegate, NSView,
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSAutoresizingMaskOptions,
+    NSButton, NSButtonType, NSColor, NSControlSize, NSControlStateValueOff, NSControlStateValueOn, NSFont,
+    NSLineBreakMode, NSTextField, NSTextFieldDelegate, NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 
@@ -44,13 +44,14 @@ type ButtonSpec = (&'static str, Sel, f64, &'static str);
 
 impl FindBar {
     /// `target` はボタンのアクションと入力欄のデリゲートを受けるビュー（エディタビュー）。
-    pub fn new<T>(mtm: MainThreadMarker, target: &T, width: f64) -> Self
+    /// `dark` は配色の背景が暗いか（入力欄とボタンの外観を合わせる）。
+    pub fn new<T>(mtm: MainThreadMarker, target: &T, width: f64, dark: bool) -> Self
     where
         T: NSTextFieldDelegate + AsRef<AnyObject> + objc2::Message,
     {
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, FIND_BAR_HEIGHT));
         let container = NSView::initWithFrame(NSView::alloc(mtm), frame);
-        container.setAppearance(NSAppearance::appearanceNamed(unsafe_dark_aqua()).as_deref());
+        container.setAppearance(appearance(dark).as_deref());
         container.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
         let top_row = FIND_BAR_HEIGHT - PAD - ROW_HEIGHT;
         let bottom_row = PAD;
@@ -163,14 +164,20 @@ impl FindBar {
     }
 
     /// 親（エディタビュー、上が原点）の中で、ステータスバーの上に置く。
+    pub fn set_dark(&self, dark: bool) {
+        self.container.setAppearance(appearance(dark).as_deref());
+    }
+
     pub fn place(&self, panel_top: f64, width: f64) {
         self.container.setFrame(NSRect::new(NSPoint::new(0.0, panel_top), NSSize::new(width, FIND_BAR_HEIGHT)));
     }
 }
 
-fn unsafe_dark_aqua() -> &'static objc2_app_kit::NSAppearanceName {
+/// 配色に合わせた AppKit の外観（暗い配色なら Dark Aqua）。
+pub fn appearance(dark: bool) -> Option<Retained<NSAppearance>> {
     // SAFETY: AppKit が定義する定数の文字列。読むだけ。
-    unsafe { NSAppearanceNameDarkAqua }
+    let name = unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } };
+    NSAppearance::appearanceNamed(name)
 }
 
 fn text_field(

@@ -23,6 +23,7 @@ description: Settings.jsonc でフォント・タブ幅・JSON の字下げな�
 
 | 項目 | 既定 | 意味 |
 | --- | --- | --- |
+| `color_scheme` | `"Rimble Dark.sublime-color-scheme"` | 配色のファイル名。組み込みは `Rimble Dark` と `Rimble Light`。[配色](/settings/color-scheme/) |
 | `font_face` | `""` | エディタのフォント名（例: `"Menlo"`）。空ならシステムの等幅フォント |
 | `font_size` | `14` | フォントの大きさ（ポイント、6〜72） |
 | `tab_size` | `4` | タブ1つの幅（空白の数、1〜16）。Tab キーで空白を入れる時もこの数だけ入れる |

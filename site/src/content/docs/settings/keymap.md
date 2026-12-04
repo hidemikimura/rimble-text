@@ -61,7 +61,7 @@ description: Keymap.jsonc でキーの割り当てを変える。続けて押す
 | `selectAllMatches:` / `useSelectionForFind:` / `replaceNext:` / `replaceAllMatches:` | すべての一致を選択 / 選択範囲で探す / 置換して次へ / すべて置換 |
 | `showCommandPalette:` / `formatJson:` / `minifyJson:` | コマンドパレット / JSON を整形 / JSON を圧縮 |
 | `selectNextTab:` / `selectPreviousTab:` / `selectTabByNumber:`（`tag` 1〜9） | タブの切り替え |
-| `openSettings:` / `openKeymap:` / `checkForUpdates:` | 設定 / キーバインド / アップデートを確認 |
+| `openSettings:` / `openKeymap:` / `customizeColorScheme:` / `checkForUpdates:` | 設定 / キーバインド / 配色をカスタマイズ / アップデートを確認 |
 | `performMiniaturize:` / `hide:` / `terminate:` | しまう / 隠す / 終了 |
 
 メニューにない移動・削除のコマンド（`moveLeft:`、`moveWordRight:`、`deleteToEndOfLine:` など macOS の標準のもの）も割り当てられます。

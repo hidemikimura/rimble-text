@@ -21,7 +21,7 @@ use crate::metrics::CoreTextMetrics;
 use crate::motion::{self, MoveContext};
 use crate::palette::PaletteState;
 use crate::renderer::Renderer;
-use crate::scene::{self, BACKGROUND, Geometry, Painter, TEXT_TOP};
+use crate::scene::{self, Geometry, Painter, TEXT_TOP};
 use crate::settings::Settings;
 use crate::signpost;
 use crate::startup::{StartupClock, mark};
@@ -54,6 +54,8 @@ pub struct EditorState {
     indent: String,
     /// ⌘D の「次の出現」の検索待ちと、その間に押された分。
     pub occurrence: crate::multi_cursor::OccurrenceQueue,
+    /// 今の配色（起動直後は組み込みの暗い配色。設定と一緒に I/O スレッドで作ったものに差し替える）。
+    pub colors: crate::color_scheme::Colors,
 }
 
 impl EditorState {
@@ -83,6 +85,7 @@ impl EditorState {
             find: FindSession::default(),
             palette: None,
             occurrence: Default::default(),
+            colors: Default::default(),
             settings: Settings::default(),
             indent: Settings::default().indent_unit(),
         }
@@ -382,9 +385,10 @@ impl EditorState {
         if first {
             mark(c"renderer ready");
         }
-        let (shaper, workspace, palette) = (&mut self.shaper, &self.workspace, self.palette.as_ref());
+        let (shaper, workspace, palette, colors) =
+            (&mut self.shaper, &self.workspace, self.palette.as_ref(), &self.colors);
         let mut build = |atlas: &mut GlyphAtlas| {
-            let mut painter = Painter { out: Vec::new(), shaper: &mut *shaper, atlas, scale, geometry };
+            let mut painter = Painter { out: Vec::new(), shaper: &mut *shaper, atlas, scale, geometry, colors };
             scene::build(&mut painter, workspace, palette).map(|width| (painter.out, width))
         };
         let (instances, width) = match build(&mut renderer.atlas) {
@@ -406,7 +410,8 @@ impl EditorState {
                 clock.report_first_frame();
             }) as Box<dyn Fn()>
         });
-        renderer.render(drawable_size, BACKGROUND, &instances, on_presented);
+        let background = self.colors.background.map(f64::from);
+        renderer.render(drawable_size, background, &instances, on_presented);
         self.input_latency = None;
         if first {
             mark(c"first frame committed");

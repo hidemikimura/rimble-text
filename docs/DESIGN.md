@@ -347,6 +347,24 @@ M0で最大のリスク（自前描画とIME）を先に潰し、M5で必須7機
 - 設定ファイルの読み取り専用の判定はパスの一致で行う。大文字小文字やシンボリックリンクを変えたパスで既定のファイルを開くと編集・保存できてしまう（次の ⌘, で既定の内容に書き戻る）。
 - ⌘K ⌘D などの続けて押すキーと ⌥ドラッグは、この環境ではキー・マウスのイベントを送れないため、引き当ての単体テストと手動確認の手順で押さえている。
 
+### 配色（M6 の後、2026-12-04）
+
+決定（利用者に確認済み）: Sublime Text と同じ `.sublime-color-scheme` の形。組み込みは暗い（Rimble Dark、既定）と明るい（Rimble Light）の2つで、どちらも独自の色。OS のライト・ダークでは切り替えない。タブバー・ステータスバー・パレットの色は配色から作る（Sublime の Adaptive テーマと同じ考え）。
+
+- 設定の `color_scheme` にファイル名を書く（拡張子は省略可。`Packages/…/X.sublime-color-scheme` のようなパスは名前だけを使う）。組み込みの配色と、設定ファイルの置き場所にある同じ名前のファイルを重ねる（`variables`・`globals` は利用者の値で上書き、`rules` は後ろに足す）。組み込みにない名前なら、置き場所のファイルだけを使う。どちらもなければ既定の配色にして知らせる。
+- シンタックスハイライトはまだないので、使うのは `globals` だけ（`rules` は読み飛ばす）。使う globals: `background`・`foreground`・`caret`・`line_highlight`・`selection`・`find_highlight`・`gutter`・`gutter_foreground`・`gutter_foreground_highlight`・`accent`（未保存の印）。足りない色は背景と文字の色から作る。
+- 色の書き方: `#RGB`・`#RGBA`・`#RRGGBB`・`#RRGGBBAA`、`rgb()`・`rgba()`・`hsl()`・`hsla()`・`hwb()`、CSS の色名 148 個と `transparent`、`var()`、`color()` の調整（`alpha()`/`a()`・`lightness()`/`l()`・`saturation()`/`s()`。`+ 10%` のような相対値も可、`blend()`・`blenda()`・`min-contrast()`）。`blend(色 割合)` の割合は Sublime の文書に意味が書かれていないため「元の色を残す割合」と解釈した（`color(white blend(black 75%))` は 75% の白）。`blend` は元の色の不透明度を保ち、`blenda` は不透明度も混ぜる。
+- 読み込みは設定と同じく I/O スレッド（`config_io::load`）で、色の解決まで済ませてメインスレッドへ渡す。起動時は最初のフレームの前に届く。設定の置き場所の `.sublime-color-scheme` を保存すると設定ごと読み直す。
+- 「配色をカスタマイズ…」（Rimble Text メニュー）は、今の配色が組み込みなら `Default Color Schemes/<名前>` に読み取り専用の写しを書き出し、利用者のファイル（なければ雛形）と並べて開く。自分の配色ならそのファイルだけを開く。
+- 背景の相対輝度が 0.18 未満なら暗い配色とみなし、ウィンドウ（タイトルバー）と検索バーの外観を Dark Aqua に、それ以外は Aqua にする。
+- 色の誤り（読めない色・ない変数・変数の循環）は、その色だけを既定に戻し、設定の誤りと一緒にアラートで知らせる。
+
+既知の制限（配色）
+
+- `rules`（スコープごとの色）・`selection_foreground`・`invisibles` など、まだ描かない部分の globals は読み飛ばす（誤りとしても知らせない）。
+- `.hidden-color-scheme` と `.tmTheme` は読まない。
+- 検索バーの入力欄は AppKit の部品なので、色は Aqua / Dark Aqua の外観に従う（配色の色そのものにはならない）。
+
 ## 12. リスクと決定事項
 
 最大のリスクは自前エディタビューの作業量です。コアをUI非依存にしておくことで、GPUI系への切替を保険にします。

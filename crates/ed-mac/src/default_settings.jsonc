@@ -4,6 +4,10 @@
 	// エディタのフォント名（例: "Menlo"）。空ならシステムの等幅フォント。
 	"font_face": "",
 
+	// 配色（Sublime Text の .sublime-color-scheme）。組み込みは "Rimble Dark.sublime-color-scheme" と
+	// "Rimble Light.sublime-color-scheme"。自分の配色はこの設定ファイルと同じ場所に置き、ファイル名を書く。
+	"color_scheme": "Rimble Dark.sublime-color-scheme",
+
 	// フォントの大きさ（ポイント、6〜72）。
 	"font_size": 14,
 

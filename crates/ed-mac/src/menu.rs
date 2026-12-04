@@ -34,6 +34,7 @@ pub fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
             ("アップデートを確認…", sel!(checkForUpdates:)),
             ("設定…", sel!(openSettings:)),
             ("キーバインド…", sel!(openKeymap:)),
+            ("配色をカスタマイズ…", sel!(customizeColorScheme:)),
             (&hide, sel!(hide:)),
             (&quit, sel!(terminate:)),
         ],

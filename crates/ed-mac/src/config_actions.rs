@@ -3,7 +3,7 @@
 use crossbeam_channel::{TryRecvError, unbounded};
 use dispatch2::DispatchQueue;
 use objc2::{DefinedClass, MainThreadOnly};
-use objc2_app_kit::NSApplication;
+use objc2_app_kit::{NSAppearanceCustomization, NSApplication};
 
 use crate::config_files::{self, ConfigKind};
 use crate::config_io::ConfigLoad;
@@ -55,9 +55,14 @@ impl EditorView {
 
     fn apply_config(&self, load: ConfigLoad) {
         let (file, problems) = match load {
-            ConfigLoad::Settings(loaded) => {
+            ConfigLoad::Settings(loaded, colors) => {
                 let face = loaded.settings.font_face.clone();
-                let found = self.ivars().state.borrow_mut().apply_settings(loaded.settings);
+                let found = {
+                    let mut state = self.ivars().state.borrow_mut();
+                    state.colors = *colors;
+                    state.apply_settings(loaded.settings)
+                };
+                self.apply_color_appearance();
                 let mut problems = loaded.problems;
                 if !found {
                     problems.push(format!("フォント「{face}」が見つからないので、システムの等幅フォントを使います"));
@@ -91,9 +96,27 @@ impl EditorView {
         self.io().send(IoRequest::PrepareConfig { kind });
     }
 
-    pub(crate) fn open_config_files(&self, result: Result<(std::path::PathBuf, std::path::PathBuf), String>) {
+    /// 配色をカスタマイズ…: 今の配色のファイルを用意してから開く。
+    pub(crate) fn customize_color_scheme(&self) {
+        let setting = self.ivars().state.borrow().settings.color_scheme.clone();
+        self.io().send(IoRequest::PrepareColorScheme { setting });
+    }
+
+    /// ウィンドウ（タイトルバー）と検索バーの外観を配色の明暗に合わせる。
+    fn apply_color_appearance(&self) {
+        let dark = self.ivars().state.borrow().colors.dark;
+        let appearance = crate::find_bar::appearance(dark);
+        if let Some(window) = self.window() {
+            window.setAppearance(appearance.as_deref());
+        }
+        if let Some(bar) = self.ivars().find_bar.get() {
+            bar.set_dark(dark);
+        }
+    }
+
+    pub(crate) fn open_config_files(&self, result: Result<Vec<std::path::PathBuf>, String>) {
         match result {
-            Ok((defaults, user)) => self.open_paths(vec![defaults, user]),
+            Ok(paths) => self.open_paths(paths),
             Err(error) => dialogs::show_error(self.mtm(), "設定ファイルを用意できませんでした", &error),
         }
     }
