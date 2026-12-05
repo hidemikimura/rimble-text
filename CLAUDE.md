@@ -15,6 +15,7 @@ Rust製の macOS 用テキストエディタ（Sublime Text 風）。設計は [
 - **最初のリリース v0.1.0: 公開（2026-12-04）** — GitHub Releases に DMG・zip・latest.json。Developer ID 署名・公証済み、自動更新の公開鍵を埋め込み。更新の秘密鍵は `~/.config/rimble-text/update-signing.key`（リポジトリには入れない）。次の版は Cargo.toml の `version` を上げ、`RIMBLE_UPDATE_KEY=~/.config/rimble-text/update-signing.key scripts/release.sh "メモ"` の後に表示される `gh release create` で公開する。
 - **配色: v0.2.0 で公開（2026-12-04）** — Sublime と同じ `.sublime-color-scheme`（組み込みは Rimble Dark・Rimble Light。globals だけ使う）、画面の部品の色は配色から作る、「配色をカスタマイズ…」、保存で反映。設計との差と既知の制限は DESIGN.md 11章「配色」。
 - **v0.2.1 公開（2026-12-04）** — フルスクリーンではタブを左端から並べる。0.2.0 →「アップデートを確認…」→ 0.2.1 の自動更新の通し（ダウンロード・入れ替え・再起動）を利用者が確認した。
+- **選択した行のインデント（2026-12-05）** — 範囲選択中の Tab で選んだ行のインデントを増やし、Shift+Tab（`unindent:`）で減らす。キーはキーバインドで変えられる（`indent:` もある）。設計との差と既知の制限は DESIGN.md 11章「選択した行のインデント」。
 - 次: 未定（UI 用フォントの分離など）。
 - 手動確認手順: 編集とタブ [docs/manual-test-m1.md](docs/manual-test-m1.md)、日本語入力 [docs/manual-test-ime.md](docs/manual-test-ime.md)、未保存復元 [docs/manual-test-m2.md](docs/manual-test-m2.md)、文字コード [docs/manual-test-m3.md](docs/manual-test-m3.md)、大容量 [docs/manual-test-m4.md](docs/manual-test-m4.md)、JSON と検索 [docs/manual-test-m5.md](docs/manual-test-m5.md)、仕上げ [docs/manual-test-m6.md](docs/manual-test-m6.md)、配色 [docs/manual-test-colors.md](docs/manual-test-colors.md)
 
@@ -82,7 +83,7 @@ os_signpost は Instruments の Points of Interest（サブシステム `io.rimb
 
 | クレート | 状態 |
 | --- | --- |
-| ed-core | M4 実装。std のみ。`Text`（永続ピースツリー。`piece_refs`（連続区間はまとめる）/`from_piece_refs`/`from_piece_refs_indexed` でジャーナルから組み直す。`from_indexed` は並列集計の結果から、`from_added` は変換結果の全文から。`read_chunks` は元ファイルを `ByteSource::read_range`（pread）で読む。`char_counts` は長大行の横位置の見積もり用）、`TextSummary`（ベクトル化した集計）、`Buffer`（Undo・保存済み判定・未書き出しの追記内容・`replace_all`）、`Selections`、`edit_selections`、`convert_line_endings` |
+| ed-core | M4 実装。std のみ。`Text`（永続ピースツリー。`piece_refs`（連続区間はまとめる）/`from_piece_refs`/`from_piece_refs_indexed` でジャーナルから組み直す。`from_indexed` は並列集計の結果から、`from_added` は変換結果の全文から。`read_chunks` は元ファイルを `ByteSource::read_range`（pread）で読む。`char_counts` は長大行の横位置の見積もり用）、`TextSummary`（ベクトル化した集計）、`indent`（選んだ行のインデントの置換列。`Buffer::apply_edits` で適用）、`Buffer`（Undo・保存済み判定・未書き出しの追記内容・`replace_all`）、`Selections`、`edit_selections`、`convert_line_endings` |
 | ed-io | M4 実装。`open_text`/`open_text_observed`（`OpenObserver` に先頭の表示と進捗を渡す。文字コード判定は先頭1MB。UTF-8 はセッションの `clones/<id>` へ clonefile→`index.rs` が pread で並列集計・検証、それ以外は UTF-8 に変換してそこへ書く。クローン不可なら64MB 以下はコピー）、`save_text`（`SaveFormat` の文字コード・BOM で一時ファイル→fsync→rename）、`encoding`（`encoding_choices`・判定・変換）、`SessionDir`・`journal`（追記ファイル＋CRC 付きチェックポイント）・`session_file`（session.json）・`restore_buffer` |
 | ed-json | M5 実装。std のみ。`Formatter`（`feed`/`finish` で区切って渡せるストリーミング整形。`token.rs` が字句、`formatter.rs` が構造とインデント）、`format`、`Options{style, jsonc, newline, indent}`（`Indent::Tab`/`Spaces(n)`）、`JsonError{offset, kind}`（日本語の Display） |
 | ed-search | M5 実装。`Query`・`Matcher`（regex::bytes。リテラルはエスケープ、単語単位は `\b(?:…)\b`）、`find_all`（`scan.rs`: 4MB の窓を pread で読む。64KB の重なり）、`find_first`（⌘D 用。受け入れる最初の一致）、`replace_all`（`Text::replace_ranges` で新しいテキスト）、`expand_one` |

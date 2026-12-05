@@ -635,7 +635,11 @@ impl EditorView {
             if state.editable_tab().is_none() {
                 return;
             }
-            state.apply(command, Instant::now())
+            let reveal = state.apply(command, Instant::now());
+            if state.take_refused() {
+                objc2_app_kit::NSBeep();
+            }
+            reveal
         };
         if command == commands::EditCommand::SingleCaret && self.find_bar_visible() {
             self.close_find_bar();

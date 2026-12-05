@@ -20,6 +20,16 @@ description: カーソルの移動、選択、取り消し、コピーと貼り�
 | 行頭まで削除 | <kbd>⌘</kbd> + <kbd>⌫</kbd> |
 | 行末まで削除 | <kbd>⌃</kbd> + <kbd>K</kbd> |
 
+## インデント
+
+範囲を選んで <kbd>Tab</kbd> を押すと、選んだ各行の先頭にインデントが1段増えます。<kbd>⇧</kbd> <kbd>Tab</kbd> で1段減ります。<kbd>⇧</kbd> <kbd>Tab</kbd> は選択がなくても、カーソルのある行に働きます。
+
+- 選択がない時の <kbd>Tab</kbd> は、カーソルの位置にインデントの文字を入れます。
+- 増やすのは <kbd>Tab</kbd> で入る文字（[設定](/settings/settings/)の `translate_tabs_to_spaces` と `tab_size`）です。減らす時は、行頭のタブ1つか、`tab_size` 個までの空白を消します。
+- 空の行は変えません。複数カーソルでも使えます。<kbd>⌘</kbd> <kbd>Z</kbd> 1回で元に戻ります。
+- 一度に変えられるのは10万行までです。
+- キーは[キーバインド](/settings/keymap/)の `insertTab:`・`unindent:` で変えられます。常にインデントを増やすコマンド `indent:` もあります（例: `{ "keys": ["super+]"], "command": "indent:" }`）。
+
 ## マウスでの選択
 
 - ダブルクリックで単語を、トリプルクリックで行全体を選択します。

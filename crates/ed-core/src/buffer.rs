@@ -82,6 +82,42 @@ impl Buffer {
         after
     }
 
+    /// 選択範囲とは別に作った置換の列（昇順で重ならない）を適用し、選択範囲をその後の位置へ移す。
+    /// 空でない選択の両端は、ちょうどその位置への挿入の前に留まる。
+    /// 置換がなければ何もせず、Undo の段も作らない。
+    pub fn apply_edits(&mut self, edits: &[Edit], selections: &Selections, now: Instant) -> Selections {
+        if edits.iter().all(|e| e.range.is_empty() && e.text.is_empty()) {
+            return selections.clone();
+        }
+        debug_assert!(edits.windows(2).all(|w| w[0].range.end <= w[1].range.start), "edits must be sorted");
+        let before = Revision { text: self.text.clone(), selections: selections.clone() };
+        // 1つずつ置き換えると置換の数×木の深さになる（10万行で数秒）。挿入する文字列を1つのセグメントにまとめ、
+        // 1回の走査で組み直す。
+        let mut segment = Vec::new();
+        let replacements: Vec<_> = edits
+            .iter()
+            .map(|e| {
+                let start = segment.len();
+                segment.extend_from_slice(e.text.as_bytes());
+                (e.range.clone(), start..segment.len())
+            })
+            .collect();
+        let segment: std::sync::Arc<[u8]> = segment.into();
+        let base = self.add.append_segment(std::sync::Arc::clone(&segment));
+        self.text = self.text.replace_ranges(&replacements, segment, base);
+        self.history.break_group();
+        self.history.record(before, EditKind::Other, now);
+        self.history.break_group();
+        self.version += 1;
+        let offsets = crate::indent::OffsetMap::new(edits);
+        selections.map(|sel| {
+            // 空でない選択の両端は、ちょうどその位置への挿入の前に留まる（行頭から選んだ行の頭は選択に残り、
+            // 終わりが行頭にある次の行の挿入には伸びない）。
+            let stick = !sel.is_empty();
+            Selection::new(offsets.map(sel.anchor, stick), offsets.map(sel.head, stick))
+        })
+    }
+
     /// 全選択範囲に同じ文字列を入れる（文字入力・貼り付け）。
     pub fn insert(&mut self, selections: &Selections, text: &str, kind: EditKind, now: Instant) -> Selections {
         self.edit(selections, kind, now, |_, sel| Edit { range: sel.range(), text: text.to_owned() })

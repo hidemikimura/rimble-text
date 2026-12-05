@@ -34,6 +34,7 @@ description: 既定のキーの割り当ての一覧。
 | 単語を削除 | <kbd>⌥</kbd> <kbd>⌫</kbd> |
 | 行頭まで削除 / 行末まで削除 | <kbd>⌘</kbd> <kbd>⌫</kbd> / <kbd>⌃</kbd> <kbd>K</kbd> |
 | カーソルを1つに戻す | <kbd>Esc</kbd> |
+| 選んだ行のインデントを増やす / 減らす | <kbd>Tab</kbd>（範囲を選んでいる時）/ <kbd>⇧</kbd> <kbd>Tab</kbd> |
 
 ## 選択（複数カーソル）
 

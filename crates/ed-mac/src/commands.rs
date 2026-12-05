@@ -10,7 +10,11 @@ pub enum EditCommand {
     Delete(Motion),
     DeleteToLineStart,
     Newline,
+    /// Tab: 選択範囲があれば選んだ行のインデントを増やし、なければインデントの文字を入れる。
     InsertTab,
+    /// 選んだ行（カーソルのある行）のインデントを1段増やす・減らす。
+    Indent,
+    Unindent,
     SelectAll,
     /// Esc: 複数カーソルを主カーソル1つに戻し、選択を解除する。
     SingleCaret,
@@ -23,7 +27,10 @@ pub enum EditCommand {
 impl EditCommand {
     /// 文書を書き換えるコマンドか（読み取り専用のタブでは実行しない）。
     pub fn edits(self) -> bool {
-        matches!(self, Self::Delete(_) | Self::DeleteToLineStart | Self::Newline | Self::InsertTab)
+        matches!(
+            self,
+            Self::Delete(_) | Self::DeleteToLineStart | Self::Newline | Self::InsertTab | Self::Indent | Self::Unindent
+        )
     }
 }
 
@@ -55,6 +62,8 @@ pub fn from_selector(name: &str) -> Option<EditCommand> {
     let command = match name {
         "insertNewline:" | "insertLineBreak:" | "insertNewlineIgnoringFieldEditor:" => Newline,
         "insertTab:" | "insertTabIgnoringFieldEditor:" => InsertTab,
+        "indent:" => Indent,
+        "unindent:" => Unindent,
         "deleteBackward:" | "deleteBackwardByDecomposingPreviousCharacter:" => Delete(Left),
         "deleteForward:" => Delete(Right),
         "deleteWordBackward:" => Delete(WordLeft),
@@ -86,6 +95,8 @@ mod tests {
         );
         assert_eq!(from_selector("deleteWordBackward:"), Some(EditCommand::Delete(Motion::WordLeft)));
         assert_eq!(from_selector("insertNewline:"), Some(EditCommand::Newline));
+        assert_eq!(from_selector("unindent:"), Some(EditCommand::Unindent));
+        assert!(EditCommand::Indent.edits());
         assert_eq!(from_selector("noop:"), None);
     }
 }

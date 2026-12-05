@@ -137,6 +137,11 @@ fn send_debug_action(action: &str) {
             return;
         }
     }
+    // 編集コマンド（insertTab:・unindent: など）は、キー入力と同じ経路で実行する。
+    if let Some(command) = crate::commands::from_selector(action) {
+        crate::editor_actions::with_view(|view| view.run_command(command));
+        return;
+    }
     let Some(mtm) = objc2_foundation::MainThreadMarker::new() else { return };
     let Ok(name) = std::ffi::CString::new(action) else { return };
     let app = objc2_app_kit::NSApplication::sharedApplication(mtm);

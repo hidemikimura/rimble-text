@@ -64,6 +64,8 @@ description: Keymap.jsonc でキーの割り当てを変える。続けて押す
 | `openSettings:` / `openKeymap:` / `customizeColorScheme:` / `checkForUpdates:` | 設定 / キーバインド / 配色をカスタマイズ / アップデートを確認 |
 | `performMiniaturize:` / `hide:` / `terminate:` | しまう / 隠す / 終了 |
 
+| `insertTab:` / `indent:` / `unindent:` | Tab（選択範囲があれば選んだ行のインデント）/ インデントを増やす / インデントを減らす（既定は <kbd>Tab</kbd> / なし / <kbd>⇧</kbd> <kbd>Tab</kbd>） |
+
 メニューにない移動・削除のコマンド（`moveLeft:`、`moveWordRight:`、`deleteToEndOfLine:` など macOS の標準のもの）も割り当てられます。
 
 :::note

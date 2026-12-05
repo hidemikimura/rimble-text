@@ -5,7 +5,10 @@
 
 use std::time::Instant;
 
-use ed_core::{Edit, EditKind, LineEnding, Selection, Selections, Text};
+use ed_core::{
+    Edit, EditKind, LineEnding, MAX_INDENT_LINES, Selection, Selections, Text, indent_edits, selected_lines,
+    unindent_edits,
+};
 
 use crate::long_line;
 use crate::motion::{LineMetrics, Motion, MoveContext};
@@ -42,6 +45,18 @@ pub fn paste(tab: &mut Tab, text: &str, now: Instant) {
         index += 1;
         Edit { range: sel.range(), text: piece.to_owned() }
     });
+}
+
+/// 選んだ行（カーソルのある行）のインデントを1段増やす（`increase`）か減らす（1回の Undo で戻る）。
+/// 行数が `MAX_INDENT_LINES` を超える時は何もせず `false`。
+pub fn change_indent(tab: &mut Tab, increase: bool, unit: &str, tab_size: usize, now: Instant) -> bool {
+    let buffer = &mut tab.document.buffer;
+    let Some(lines) = selected_lines(buffer.text(), &tab.view.selections, MAX_INDENT_LINES) else {
+        return false;
+    };
+    let edits = if increase { indent_edits(&lines, unit) } else { unindent_edits(buffer.text(), &lines, tab_size) };
+    tab.view.selections = buffer.apply_edits(&edits, &tab.view.selections, now);
+    true
 }
 
 /// 改行して、現在行の先頭の空白（インデント）を引き継ぐ。

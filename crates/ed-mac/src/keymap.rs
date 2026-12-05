@@ -89,7 +89,12 @@ impl Stroke {
             return None;
         }
         // 削除キー（Backspace）は 0x7F と 0x08 のどちらでも届く。
-        let key = if first == '\u{8}' { "\u{7F}".to_owned() } else { first.to_lowercase().collect() };
+        // Shift+Tab は BackTab（0x19）で届くことがある。
+        let key = match first {
+            '\u{8}' => "\u{7F}".to_owned(),
+            '\u{19}' => "\t".to_owned(),
+            _ => first.to_lowercase().collect(),
+        };
         Some(Stroke { key, command, control, option, shift })
     }
 }

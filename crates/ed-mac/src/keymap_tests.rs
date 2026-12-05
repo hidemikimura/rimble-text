@@ -22,6 +22,8 @@ fn events_become_strokes() {
     assert_eq!(Stroke::from_event("L", true, false, false, true), Some(stroke("super+shift+l")));
     assert_eq!(Stroke::from_event("\u{F701}", false, true, false, true), Some(stroke("ctrl+shift+down")));
     assert_eq!(Stroke::from_event("\u{8}", false, false, true, false), Some(stroke("alt+backspace")));
+    assert_eq!(Stroke::from_event("\u{19}", false, false, false, true), Some(stroke("shift+tab")));
+    assert_eq!(Stroke::from_event("\t", false, false, false, true), Some(stroke("shift+tab")));
     assert_eq!(Stroke::from_event("", true, false, false, false), None);
 }
 

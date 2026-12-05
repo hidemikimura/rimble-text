@@ -5,6 +5,7 @@
 mod buffer;
 mod edit;
 mod history;
+mod indent;
 mod line_ending;
 mod piece;
 mod selection;
@@ -16,6 +17,7 @@ mod words;
 pub use buffer::Buffer;
 pub use edit::{Edit, edit_selections};
 pub use history::{EditKind, GROUP_INTERVAL, History, Revision};
+pub use indent::{MAX_INDENT_LINES, indent_edits, selected_lines, unindent_edits};
 pub use line_ending::{LineEnding, convert_line_endings};
 pub use piece::{AddBuffer, ByteSource, MAX_PIECE_LEN, PieceOrigin, PieceRef};
 pub use selection::{Selection, Selections};

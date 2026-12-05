@@ -26,6 +26,10 @@
 	{ "keys": ["super+c"], "command": "copy:" },
 	{ "keys": ["super+v"], "command": "paste:" },
 	{ "keys": ["super+a"], "command": "selectAll:" },
+	// Tab: 選択範囲があれば選んだ行のインデントを1段増やし、なければインデントの文字を入れる。
+	// Shift+Tab: 選んだ行（カーソルのある行）のインデントを1段減らす。"indent:" は常にインデントを増やす。
+	{ "keys": ["tab"], "command": "insertTab:" },
+	{ "keys": ["shift+tab"], "command": "unindent:" },
 
 	// 選択（複数カーソル）
 	{ "keys": ["super+d"], "command": "selectNextOccurrence:" },

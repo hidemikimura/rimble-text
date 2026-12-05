@@ -58,6 +58,8 @@ pub struct EditorState {
     pub colors: crate::color_scheme::Colors,
     /// ウィンドウがフルスクリーンか（信号機ボタンが隠れるのでタブを左に詰める）。
     pub full_screen: bool,
+    /// 直前の編集コマンドを断った（インデントする行が多すぎる）。ビューが警告音を鳴らす。
+    refused: bool,
 }
 
 impl EditorState {
@@ -91,6 +93,7 @@ impl EditorState {
             full_screen: false,
             settings: Settings::default(),
             indent: Settings::default().indent_unit(),
+            refused: false,
         }
     }
 
@@ -172,7 +175,7 @@ impl EditorState {
         if command.edits() && self.writable_tab().is_none() {
             return false;
         }
-        let Self { workspace, shaper, indent, .. } = self;
+        let Self { workspace, shaper, indent, settings, refused, .. } = self;
         let tab = workspace.active_mut();
         let mut metrics = CoreTextMetrics { shaper };
         match command {
@@ -186,7 +189,13 @@ impl EditorState {
             EditCommand::Delete(motion) => editing::delete(tab, motion, &mut metrics, now),
             EditCommand::DeleteToLineStart => editing::delete_to_line_start(tab, now),
             EditCommand::Newline => editing::insert_newline(tab, now),
-            EditCommand::InsertTab => editing::type_text(tab, indent, now),
+            EditCommand::InsertTab if tab.view.selections.iter().all(Selection::is_empty) => {
+                editing::type_text(tab, indent, now)
+            }
+            EditCommand::InsertTab | EditCommand::Indent | EditCommand::Unindent => {
+                let increase = command != EditCommand::Unindent;
+                *refused = !editing::change_indent(tab, increase, indent, settings.tab_size, now);
+            }
             EditCommand::SelectAll => tab.view.selections = motion::select_all(tab.document.buffer.text()),
             EditCommand::SingleCaret => {
                 let head = tab.view.selections.primary().head;
@@ -205,6 +214,11 @@ impl EditorState {
             }
         }
         true
+    }
+
+    /// 直前の `apply` が編集を断ったか（読むと戻る）。
+    pub fn take_refused(&mut self) -> bool {
+        std::mem::take(&mut self.refused)
     }
 
     /// 設定を差し替える。フォントが変わったらシェイパーを作り直し、グリフのアトラスと行の高さを合わせる。
