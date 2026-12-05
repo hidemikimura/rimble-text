@@ -16,7 +16,7 @@ Rust製の macOS 用テキストエディタ（Sublime Text 風）。設計は [
 - **配色: v0.2.0 で公開（2026-12-04）** — Sublime と同じ `.sublime-color-scheme`（組み込みは Rimble Dark・Rimble Light。globals だけ使う）、画面の部品の色は配色から作る、「配色をカスタマイズ…」、保存で反映。設計との差と既知の制限は DESIGN.md 11章「配色」。
 - **v0.2.1 公開（2026-12-04）** — フルスクリーンではタブを左端から並べる。0.2.0 →「アップデートを確認…」→ 0.2.1 の自動更新の通し（ダウンロード・入れ替え・再起動）を利用者が確認した。
 - **選択した行のインデント（2026-12-05）** — 範囲選択中の Tab で選んだ行のインデントを増やし、Shift+Tab（`unindent:`）で減らす。キーはキーバインドで変えられる（`indent:` もある）。設計との差と既知の制限は DESIGN.md 11章「選択した行のインデント」。
-- **v0.3.0 公開（2026-12-05）** — 選択した行のインデント（Tab / Shift+Tab）。
+- **v0.3.0 公開（2026-12-05）** — 選択した行のインデント（Tab / Shift+Tab）。0.2.1 からの自動更新を利用者が確認した。
 - 次: 未定（UI 用フォントの分離など）。
 - 手動確認手順: 編集とタブ [docs/manual-test-m1.md](docs/manual-test-m1.md)、日本語入力 [docs/manual-test-ime.md](docs/manual-test-ime.md)、未保存復元 [docs/manual-test-m2.md](docs/manual-test-m2.md)、文字コード [docs/manual-test-m3.md](docs/manual-test-m3.md)、大容量 [docs/manual-test-m4.md](docs/manual-test-m4.md)、JSON と検索 [docs/manual-test-m5.md](docs/manual-test-m5.md)、仕上げ [docs/manual-test-m6.md](docs/manual-test-m6.md)、配色 [docs/manual-test-colors.md](docs/manual-test-colors.md)
 
