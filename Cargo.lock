@@ -219,25 +219,25 @@ dependencies = [
 
 [[package]]
 name = "ed-app"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ed-mac",
 ]
 
 [[package]]
 name = "ed-cli"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "ed-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "proptest",
 ]
 
 [[package]]
 name = "ed-io"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chardetng",
  "ed-core",
@@ -251,7 +251,7 @@ dependencies = [
 
 [[package]]
 name = "ed-json"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "proptest",
  "serde_json",
@@ -259,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "ed-mac"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "block2",
  "crossbeam-channel",
@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "ed-search"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ed-core",
  "ed-io",
@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "ed-update"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ed25519-dalek",
  "serde_json",
