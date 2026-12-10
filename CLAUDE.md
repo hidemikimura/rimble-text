@@ -19,6 +19,7 @@ Rust製の macOS 用テキストエディタ（Sublime Text 風）。設計は [
 - **v0.3.0 公開（2026-12-05）** — 選択した行のインデント（Tab / Shift+Tab）。0.2.1 からの自動更新を利用者が確認した。
 - **Markdown のプレビュー（2026-12-11）** — `.md`・`.markdown` のタブで、ステータスバーの「編集｜プレビュー」・⌘⇧V（`toggleMarkdownPreview:`）・表示メニューでエディタと WKWebView のプレビューを切り替える。pulldown-cmark（GFM の表・チェックボックスなど）、ローカル画像は data: で埋め込み、JavaScript・外部の画像は使わない。設計との差と既知の制限は DESIGN.md 11章「Markdown のプレビュー」。
 - **ファイルのドロップ（2026-12-11）** — Finder などからウィンドウに落としたファイルを新しいタブで開く（⌘O と同じ経路）。設計との差と既知の制限は DESIGN.md 11章「ファイルのドロップ」。
+- **v0.4.0 公開（2026-12-11）** — Markdown のプレビューの切り替えとファイルのドロップ。0.3.0 からの自動更新を利用者が確認した。
 - 次: 未定（UI 用フォントの分離など）。
 - 手動確認手順: 編集とタブ [docs/manual-test-m1.md](docs/manual-test-m1.md)、日本語入力 [docs/manual-test-ime.md](docs/manual-test-ime.md)、未保存復元 [docs/manual-test-m2.md](docs/manual-test-m2.md)、文字コード [docs/manual-test-m3.md](docs/manual-test-m3.md)、大容量 [docs/manual-test-m4.md](docs/manual-test-m4.md)、JSON と検索 [docs/manual-test-m5.md](docs/manual-test-m5.md)、仕上げ [docs/manual-test-m6.md](docs/manual-test-m6.md)、配色 [docs/manual-test-colors.md](docs/manual-test-colors.md)、Markdown のプレビュー [docs/manual-test-markdown.md](docs/manual-test-markdown.md)
 
