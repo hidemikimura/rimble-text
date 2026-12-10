@@ -117,7 +117,8 @@ pub fn schedule_debug_actions() {
 
 /// `RIMBLE_DEBUG_ACTIONS` の「秒:セレクタ」を順に送る（例 `1:showFindBar:,2:findNext:`）。
 /// `秒:find=文字列`・`秒:regex=文字列`（正規表現モードにする）・`秒:replace=文字列` は検索バーの入力欄に、
-/// `秒:palette=文字列` はコマンドパレットの入力欄に入れる。`秒:palette-enter` はパレットで Enter を押す。キー入力を送れない環境で検索や JSON の動作を確かめる用。
+/// `秒:palette=文字列` はコマンドパレットの入力欄に入れる。`秒:palette-enter` はパレットで Enter を押す。
+/// `秒:key=super+p` はキーを押し、`秒:click=x;y` はビューの座標をクリックする（アプリの中だけで作るイベント。debug_events）。キー入力を送れない環境で検索や JSON の動作を確かめる用。
 fn schedule_action_list() {
     let Ok(list) = std::env::var(DEBUG_ACTIONS_ENV) else { return };
     for entry in list.split(',') {
@@ -132,6 +133,14 @@ fn schedule_action_list() {
 }
 
 fn send_debug_action(action: &str) {
+    if let Some(spec) = action.strip_prefix("key=") {
+        crate::debug_events::send_key(spec);
+        return;
+    }
+    if let Some(spec) = action.strip_prefix("click=") {
+        crate::debug_events::send_click(&spec.replace(';', ","));
+        return;
+    }
     if let Some(query) = action.strip_prefix("palette=") {
         crate::editor_actions::with_view(|view| view.debug_palette(Some(query)));
         return;

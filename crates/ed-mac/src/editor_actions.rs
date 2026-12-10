@@ -166,6 +166,16 @@ impl EditorView {
         self.after_change(false);
     }
 
+    /// そのタブへ移る（タブ一覧で選んだ時）。もう閉じていれば何もしない。
+    pub(crate) fn select_tab_id(&self, id: TabId) {
+        {
+            let mut state = self.ivars().state.borrow_mut();
+            let Some(index) = state.workspace.index_of(id) else { return };
+            state.workspace.select(index);
+        }
+        self.after_change(false);
+    }
+
     /// Cmd+1〜8 はその番号のタブ、Cmd+9 は最後のタブ（Sublime・ブラウザと同じ）。
     pub(crate) fn select_tab_number(&self, number: usize) {
         self.cancel_composition();

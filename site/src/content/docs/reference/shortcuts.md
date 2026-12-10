@@ -82,3 +82,4 @@ description: 既定のキーの割り当ての一覧。
 | 次のタブ / 前のタブ | <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>]</kbd> / <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>[</kbd> |
 | 1〜8番目のタブ | <kbd>⌘</kbd> <kbd>1</kbd> 〜 <kbd>⌘</kbd> <kbd>8</kbd> |
 | 最後のタブ | <kbd>⌘</kbd> <kbd>9</kbd> |
+| タブの一覧 | <kbd>⌘</kbd> <kbd>P</kbd> |

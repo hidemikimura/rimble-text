@@ -62,6 +62,7 @@ description: Keymap.jsonc でキーの割り当てを変える。続けて押す
 | `showCommandPalette:` / `formatJson:` / `minifyJson:` | コマンドパレット / JSON を整形 / JSON を圧縮 |
 | `toggleMarkdownPreview:` | Markdown のエディタとプレビューを切り替える（既定は <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>V</kbd>） |
 | `selectNextTab:` / `selectPreviousTab:` / `selectTabByNumber:`（`tag` 1〜9） | タブの切り替え |
+| `showTabList:` | タブの一覧 |
 | `openSettings:` / `openKeymap:` / `customizeColorScheme:` / `checkForUpdates:` | 設定 / キーバインド / 配色をカスタマイズ / アップデートを確認 |
 | `performMiniaturize:` / `hide:` / `terminate:` | しまう / 隠す / 終了 |
 

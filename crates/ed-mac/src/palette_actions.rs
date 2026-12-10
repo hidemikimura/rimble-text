@@ -1,25 +1,42 @@
 //! コマンドパレット（⇧⌘P）: メインメニューの使える項目を候補にし、入力で絞り込んで実行する。
+//! タブ一覧（⌘P）: 同じ入力欄と一覧で、開いているタブを候補にして選んだタブへ移る（候補は tab_list）。
 //! 入力欄は AppKit の NSTextField、背景と候補の一覧は Metal で描く（scene_chrome::palette）。
 
+use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadOnly, sel};
 use objc2_app_kit::{NSApplication, NSControl, NSEventModifierFlags, NSFont, NSMenu, NSMenuItem, NSTextField};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
+use crate::editor_actions::with_view;
 use crate::editor_view::EditorView;
 use crate::palette::{MAX_ROWS, PaletteItem, PaletteLayout, PaletteState, shortcut_label};
 use crate::scene::TEXT_TOP;
+use crate::tab_list;
+use crate::workspace::TabId;
 
 const FIELD_FONT_SIZE: f64 = 14.0;
 /// メニューの階層の区切り。
 const PATH_SEPARATOR: &str = " › ";
+const COMMAND_PLACEHOLDER: &str = "コマンドを入力";
+const TAB_PLACEHOLDER: &str = "タブの名前を入力";
+
+/// 開いているパレットの候補の行き先（`PaletteState::chosen` の添字で引く）。
+#[derive(Default)]
+pub(crate) enum PaletteTargets {
+    #[default]
+    None,
+    /// コマンドパレット: 実行するメニュー項目。
+    Menu(Vec<Retained<NSMenuItem>>),
+    /// タブ一覧: 移るタブ（開いている間にタブが増減しても取り違えないよう id で持つ）。
+    Tabs(Vec<TabId>),
+}
 
 impl EditorView {
     fn palette_field(&self) -> &NSTextField {
         self.ivars().palette_field.get_or_init(|| {
             let field = NSTextField::textFieldWithString(&NSString::new(), self.mtm());
-            field.setPlaceholderString(Some(&NSString::from_str("コマンドを入力")));
             field.setUsesSingleLineMode(true);
             field.setFont(Some(&NSFont::systemFontOfSize(FIELD_FONT_SIZE)));
             // SAFETY: デリゲート（このビュー）は入力欄より長く生きる（入力欄はこのビューの子）。
@@ -35,11 +52,33 @@ impl EditorView {
         self.cancel_composition();
         let app = NSApplication::sharedApplication(self.mtm());
         let (items, entries) = collect_menu_items(&app, &|item: &NSMenuItem| self.palette_can_run(item));
-        *self.ivars().palette_items.borrow_mut() = items;
-        self.ivars().state.borrow_mut().palette = Some(PaletteState::new(entries));
+        self.open_palette(PaletteState::new(entries), PaletteTargets::Menu(items), COMMAND_PLACEHOLDER);
+    }
+
+    /// タブ一覧を開く。候補はタブバーの並び順で、今のタブを選んだ状態から始める。
+    pub(crate) fn show_tab_list(&self) {
+        self.cancel_composition();
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let (palette, ids) = {
+            let state = self.ivars().state.borrow();
+            let workspace = &state.workspace;
+            let entries = tab_list::entries(workspace.tabs(), home.as_deref());
+            let ids = workspace.tabs().iter().map(|tab| tab.id).collect();
+            (PaletteState::with_selected(entries, workspace.active_index()), ids)
+        };
+        self.open_palette(palette, PaletteTargets::Tabs(ids), TAB_PLACEHOLDER);
+    }
+
+    /// パレットを開く。別のパレット（コマンド⇄タブ）が開いていれば、先に閉じてエディタへ戻る。
+    /// そうしないと、入力欄の編集が終わった通知（controlTextDidEndEditing:）が開いたばかりのパレットを閉じる。
+    fn open_palette(&self, palette: PaletteState, targets: PaletteTargets, placeholder: &str) {
+        self.close_palette(true);
+        *self.ivars().palette_targets.borrow_mut() = targets;
+        self.ivars().state.borrow_mut().palette = Some(palette);
         // プレビューの WebView を隠す（パレットの一覧は Metal で描くので、WebView の下になる）。
         self.sync_preview();
         let field = self.palette_field();
+        field.setPlaceholderString(Some(&NSString::from_str(placeholder)));
         field.setStringValue(&NSString::new());
         self.place_palette();
         field.setHidden(false);
@@ -64,7 +103,7 @@ impl EditorView {
         if self.ivars().state.borrow_mut().palette.take().is_none() {
             return;
         }
-        self.ivars().palette_items.borrow_mut().clear();
+        *self.ivars().palette_targets.borrow_mut() = PaletteTargets::None;
         if let Some(field) = self.ivars().palette_field.get() {
             field.setHidden(true);
         }
@@ -73,6 +112,21 @@ impl EditorView {
         }
         self.sync_preview();
         self.request_redraw();
+    }
+
+    /// 入力欄から離れた（controlTextDidEndEditing:）。すぐには閉じず、次の回で入力欄がまだ編集中でなければ閉じる。
+    /// 一覧の行を押すと、ウィンドウは mouseDown: より先にビューをファーストレスポンダにするので、
+    /// ここで閉じると押した行を受け取れない（mouseDown: 側で行の実行・外のクリックで閉じるを済ませる）。
+    /// 別のパレットへ切り替えた時（入力欄がまた編集中）も閉じない。
+    pub(crate) fn palette_field_left(&self) {
+        DispatchQueue::main().exec_async(|| {
+            with_view(|view| {
+                let editing = view.ivars().palette_field.get().is_some_and(|field| field.currentEditor().is_some());
+                if !editing {
+                    view.close_palette(false);
+                }
+            });
+        });
     }
 
     /// ビューの大きさが変わった時。
@@ -139,19 +193,36 @@ impl EditorView {
         true
     }
 
-    /// 選んでいる項目を実行する。パレットを閉じてエディタへ戻ってから、メニューから選んだ時と同じように送る。
+    /// 選んでいる候補を実行する。パレットを閉じてエディタへ戻ってから、メニューの項目を送るか、タブへ移る。
     fn run_palette_choice(&self) {
         let chosen = self.ivars().state.borrow().palette.as_ref().and_then(PaletteState::chosen);
-        let item = chosen.and_then(|i| self.ivars().palette_items.borrow().get(i).cloned());
+        let targets = std::mem::take(&mut *self.ivars().palette_targets.borrow_mut());
         self.close_palette(true);
-        let Some(item) = item else { return };
+        let Some(chosen) = chosen else { return };
+        match targets {
+            PaletteTargets::Menu(items) => {
+                if let Some(item) = items.get(chosen) {
+                    self.run_menu_item(item);
+                }
+            }
+            PaletteTargets::Tabs(ids) => {
+                if let Some(&id) = ids.get(chosen) {
+                    self.select_tab_id(id);
+                }
+            }
+            PaletteTargets::None => {}
+        }
+    }
+
+    /// メニューから選んだ時と同じように項目のアクションを送る。
+    fn run_menu_item(&self, item: &NSMenuItem) {
         let Some(action) = item.action() else { return };
         let app = NSApplication::sharedApplication(self.mtm());
         // このビューのアクションはビューへ直接送る（キーウィンドウがない時もレスポンダチェーンを辿らずに届く）。
         let me: &AnyObject = self;
         let target = self.respondsToSelector(action).then_some(me);
         // SAFETY: メニュー項目自身のアクションを、メニューから選んだ時と同じく送り手をその項目にして送る。
-        unsafe { app.sendAction_to_from(action, target, Some(&item)) };
+        unsafe { app.sendAction_to_from(action, target, Some(item)) };
     }
 
     /// パレットを開いている時のクリック。一覧の行なら実行、パレットの外なら閉じる。処理したら true。
@@ -175,7 +246,13 @@ impl EditorView {
         match hit {
             Some(true) => self.run_palette_choice(),
             Some(false) => self.close_palette(true),
-            None => {}
+            // パレットの中の行でない所（余白）: 開いたままにする。ウィンドウがこのビューへ移したフォーカスを入力欄へ戻す
+            // （戻さないと、入力欄から離れた知らせで次の回に閉じる）。
+            None => {
+                if let (Some(window), Some(field)) = (self.window(), self.ivars().palette_field.get()) {
+                    window.makeFirstResponder(Some(field));
+                }
+            }
         }
         true
     }

@@ -59,6 +59,16 @@ pub struct Stroke {
 }
 
 impl Stroke {
+    /// メニュー項目に付けるキー文字と、Shift を修飾キーとして付けるか。Shift 付きの英字は大文字にして
+    /// Shift を付けない（小文字＋Shift だと AppKit が Shift なしの押下にも当てるため、⌘P が先にある ⇧⌘P の項目に取られた）。
+    pub fn menu_equivalent(&self) -> (String, bool) {
+        let mut chars = self.key.chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) if self.shift && c.is_ascii_lowercase() => (c.to_ascii_uppercase().to_string(), false),
+            _ => (self.key.clone(), self.shift),
+        }
+    }
+
     /// "super+shift+l" の形を読む。
     pub fn parse(text: &str) -> Result<Stroke, String> {
         let text = text.trim();

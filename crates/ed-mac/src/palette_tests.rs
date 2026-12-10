@@ -58,6 +58,22 @@ fn the_selection_wraps_around_the_visible_list() {
 }
 
 #[test]
+fn the_initial_selection_comes_back_when_the_query_is_cleared() {
+    let mut state = PaletteState::with_selected(vec![item("a.txt"), item("b.txt"), item("c.txt")], 2);
+    assert_eq!(state.chosen(), Some(2));
+    state.set_query("a");
+    assert_eq!(state.chosen(), Some(0));
+    state.set_query(" ");
+    assert_eq!(titles(&state), vec!["a.txt", "b.txt", "c.txt"]);
+    assert_eq!(state.chosen(), Some(2));
+}
+
+#[test]
+fn an_initial_selection_out_of_range_falls_back_to_the_first() {
+    assert_eq!(PaletteState::with_selected(vec![item("a")], 5).chosen(), Some(0));
+}
+
+#[test]
 fn chosen_returns_the_index_in_the_original_list() {
     let mut state = PaletteState::new(vec![item("open"), item("save"), item("close")]);
     state.set_query("cl");

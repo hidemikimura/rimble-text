@@ -11,6 +11,8 @@ mod compute_worker;
 mod config_actions;
 mod config_files;
 mod config_io;
+#[cfg(debug_assertions)]
+mod debug_events;
 mod dialogs;
 mod editing;
 mod editor_actions;
@@ -60,6 +62,7 @@ mod signpost;
 mod startup;
 mod status_bar;
 mod tab_bar;
+mod tab_list;
 mod text_layout;
 mod update_actions;
 mod update_check;

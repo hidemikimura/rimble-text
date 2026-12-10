@@ -12,7 +12,9 @@ use block2::DynBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSColor, NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSWorkspace};
+use objc2_app_kit::{
+    NSApplication, NSColor, NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSEvent, NSWorkspace,
+};
 use objc2_foundation::{NSError, NSRect, NSString, NSURL};
 use objc2_web_kit::{
     WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationType, WKWebView,
@@ -33,6 +35,19 @@ define_class!(
 
     // SAFETY: NSObjectProtocol に安全性の要件はない。
     unsafe impl NSObjectProtocol for PreviewWebView {}
+
+    /// メニューのキー（⇧⌘P・⌘P など）は WebKit より先にメニューへ渡す。WebKit はキーをまずページへ送り、
+    /// 使われなかった時だけ後から送り直すので、それに任せるとプレビュー中にコマンドパレットなどが開かなかった。
+    /// メニューが使わないキーは WebKit に任せる（⌘C・⌘A はメニューの項目がファーストレスポンダの WebView へ届く）。
+    impl PreviewWebView {
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
+            let app = NSApplication::sharedApplication(self.mtm());
+            let by_menu = app.mainMenu().is_some_and(|menu| menu.performKeyEquivalent(event));
+            // SAFETY: WKWebView の performKeyEquivalent: をそのまま呼ぶ。
+            by_menu || unsafe { msg_send![super(self), performKeyEquivalent: event] }
+        }
+    }
 
     /// ファイルのドロップは WebView に任せず、エディタと同じく新しいタブで開く（`file_drop.rs`）。
     /// WebKit はドロップ先の登録を自分でし直すので、`unregisterDraggedTypes` だけでは下のエディタビューへ渡らない。

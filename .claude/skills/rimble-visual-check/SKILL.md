@@ -28,6 +28,14 @@ sips -s format png $S/f.bmp --out $S/f.png >/dev/null && sips -Z 1400 $S/f.png -
 - 撮った PNG は Read で見る。`timeout` コマンドはこの Mac にない（上のように `& sleep; kill` で待つ）。
 - 設定を変えて撮る時は `$S/cfg/Settings.jsonc` を書く（例 `{"color_scheme": "Rimble Light"}`）。配色ファイルも `$S/cfg/` に置ける。
 
+## キーとクリックを送る
+
+`RIMBLE_DEBUG_ACTIONS` の `秒:key=super+shift+p`（修飾キーは super・shift・ctrl・alt、キーは英数字・`enter`・`escape`・`up`・`down` など `debug_events.rs` の表にあるもの）と `秒:click=x;y`（ビューの座標。ポイントで、`RIMBLE_DUMP_FRAME` の画像のピクセルの半分）。アプリの中だけで作るイベントなので、利用者の前面のアプリには届かない。
+
+- 標準エラーに `[debug] key super+p → menu` のように、どこが受けたか（window＝ビューのキー割り当て・menu・keyDown）が出る。
+- アプリは前面にない（キーウィンドウがない）ので、メニューの宛先・クリックのフォーカスの移り方は AppKit の順を真似ている。WebKit がページへ送ってから送り直す経路は再現しない。
+- 結果を変えるイベントを並べる時は、それぞれ別の `RIMBLE_SESSION_DIR` で並行に動かせる（同じディレクトリを使い回さない）。
+
 ## 終わらない時（アラートが出ている）
 
 設定や配色に誤りがあると起動時にアラートが出て、終了の予約が止まる。中身はアクセシビリティで読める:

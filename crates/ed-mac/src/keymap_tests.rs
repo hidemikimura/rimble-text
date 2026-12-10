@@ -74,3 +74,12 @@ fn bad_bindings_are_reported_and_skipped() {
     assert_eq!(loaded.keymap.menu_key("undo:", 0), Some(&stroke("super+u")));
     assert_eq!(load(Some("{}")).problems, vec!["最上位は [ ] で囲んだ配列にしてください".to_owned()]);
 }
+
+#[test]
+fn shifted_letters_become_uppercase_menu_keys_without_the_shift_flag() {
+    assert_eq!(stroke("super+shift+p").menu_equivalent(), ("P".to_owned(), false));
+    assert_eq!(stroke("super+p").menu_equivalent(), ("p".to_owned(), false));
+    assert_eq!(stroke("super+shift+]").menu_equivalent(), ("]".to_owned(), true));
+    let tab = stroke("super+shift+tab");
+    assert_eq!(tab.menu_equivalent(), (tab.key.clone(), true));
+}

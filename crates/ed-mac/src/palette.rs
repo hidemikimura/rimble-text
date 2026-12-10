@@ -70,16 +70,29 @@ pub struct PaletteState {
     /// 絞り込んだ候補（`items` の添字、よい順）。
     filtered: Vec<usize>,
     selected: usize,
+    /// 入力が空の時に選ぶ候補（タブ一覧では今のタブ）。
+    initial: usize,
 }
 
 impl PaletteState {
     pub fn new(items: Vec<PaletteItem>) -> Self {
-        let filtered = (0..items.len()).collect();
-        Self { items, filtered, selected: 0 }
+        Self::with_selected(items, 0)
     }
 
-    /// 入力が変わった。点数の高い順（同点はメニューの順）に並べ、先頭を選ぶ。
+    /// 入力が空の間は `initial` 番目を選ぶ（範囲外なら先頭）。
+    pub fn with_selected(items: Vec<PaletteItem>, initial: usize) -> Self {
+        let initial = if initial < items.len() { initial } else { 0 };
+        let filtered = (0..items.len()).collect();
+        Self { items, filtered, selected: initial, initial }
+    }
+
+    /// 入力が変わった。点数の高い順（同点は元の順）に並べ、先頭を選ぶ。入力が空なら全部を元の順で、最初の選択に戻す。
     pub fn set_query(&mut self, query: &str) {
+        if query.trim().is_empty() {
+            self.filtered = (0..self.items.len()).collect();
+            self.selected = self.initial;
+            return;
+        }
         let mut scored: Vec<(i32, usize)> = self
             .items
             .iter()

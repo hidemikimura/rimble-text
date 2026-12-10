@@ -46,9 +46,9 @@ pub struct EditorIvars {
     pub(crate) find_bar: OnceCell<FindBar>,
     /// Markdown のプレビューの WebView（最初にプレビューの HTML が届いた時に作る）。
     pub(crate) preview_view: OnceCell<crate::preview_view::PreviewView>,
-    /// コマンドパレットの入力欄（最初に開く時に作る）と、開いている間の候補のメニュー項目。
+    /// コマンドパレット・タブ一覧の入力欄（最初に開く時に作る）と、開いている間の候補の行き先。
     pub(crate) palette_field: OnceCell<Retained<objc2_app_kit::NSTextField>>,
-    pub(crate) palette_items: RefCell<Vec<Retained<NSMenuItem>>>,
+    pub(crate) palette_targets: RefCell<crate::palette_actions::PaletteTargets>,
     pub(crate) drag: Cell<Option<Drag>>,
     /// タブのドラッグ中の端での自動スクロールを予約済み。
     pub(crate) tab_autoscroll_pending: Cell<bool>,
@@ -353,6 +353,11 @@ define_class!(
             self.show_command_palette();
         }
 
+        #[unsafe(method(showTabList:))]
+        fn show_tab_list_action(&self, _sender: Option<&AnyObject>) {
+            self.show_tab_list();
+        }
+
         #[unsafe(method(toggleMarkdownPreview:))]
         fn toggle_markdown_preview_action(&self, _sender: Option<&AnyObject>) {
             self.toggle_markdown_preview();
@@ -433,11 +438,11 @@ define_class!(
             }
         }
 
-        /// パレットの入力欄から離れたら（他をクリックした時など）閉じる。
+        /// パレットの入力欄から離れたら（他の入力欄をクリックした時など）閉じる。
         #[unsafe(method(controlTextDidEndEditing:))]
         fn control_text_did_end_editing(&self, notification: &NSNotification) {
             if self.palette_sent(notification) {
-                self.close_palette(false);
+                self.palette_field_left();
             }
         }
 
@@ -576,7 +581,7 @@ impl EditorView {
             find_bar: OnceCell::new(),
             preview_view: OnceCell::new(),
             palette_field: OnceCell::new(),
-            palette_items: RefCell::new(Vec::new()),
+            palette_targets: RefCell::new(crate::palette_actions::PaletteTargets::None),
             drag: Cell::new(None),
             tab_autoscroll_pending: Cell::new(false),
             window_title: RefCell::new((String::new(), false)),

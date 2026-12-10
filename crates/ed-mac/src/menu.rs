@@ -115,6 +115,7 @@ pub fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
             ("しまう", sel!(performMiniaturize:)),
             ("次のタブ", sel!(selectNextTab:)),
             ("前のタブ", sel!(selectPreviousTab:)),
+            ("タブの一覧…", sel!(showTabList:)),
         ],
     );
     for number in 1..=9 {
@@ -215,21 +216,24 @@ pub fn apply_keymap(menu: &NSMenu, keymap: &Keymap) {
         let Some(action) = item.action().filter(|_| is_own_item(&item)) else { continue };
         let command = action.name().to_str().unwrap_or_default();
         let (key, modifiers) = match keymap.menu_key(command, item.tag()) {
-            Some(stroke) => (stroke.key.as_str(), stroke_modifiers(stroke)),
-            None => ("", NONE),
+            Some(stroke) => {
+                let (key, shift) = stroke.menu_equivalent();
+                (key, stroke_modifiers(stroke, shift))
+            }
+            None => (String::new(), NONE),
         };
-        item.setKeyEquivalent(&NSString::from_str(key));
+        item.setKeyEquivalent(&NSString::from_str(&key));
         item.setKeyEquivalentModifierMask(modifiers);
     }
 }
 
-fn stroke_modifiers(stroke: &Stroke) -> NSEventModifierFlags {
+fn stroke_modifiers(stroke: &Stroke, shift: bool) -> NSEventModifierFlags {
     let mut flags = NONE;
     for (on, flag) in [
         (stroke.command, NSEventModifierFlags::Command),
         (stroke.control, NSEventModifierFlags::Control),
         (stroke.option, NSEventModifierFlags::Option),
-        (stroke.shift, NSEventModifierFlags::Shift),
+        (shift, NSEventModifierFlags::Shift),
     ] {
         if on {
             flags |= flag;

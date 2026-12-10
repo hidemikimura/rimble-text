@@ -58,6 +58,7 @@
 	{ "keys": ["super+m"], "command": "performMiniaturize:" },
 	{ "keys": ["super+shift+]"], "command": "selectNextTab:" },
 	{ "keys": ["super+shift+["], "command": "selectPreviousTab:" },
+	{ "keys": ["super+p"], "command": "showTabList:" },
 	{ "keys": ["super+1"], "command": "selectTabByNumber:", "tag": 1 },
 	{ "keys": ["super+2"], "command": "selectTabByNumber:", "tag": 2 },
 	{ "keys": ["super+3"], "command": "selectTabByNumber:", "tag": 3 },
