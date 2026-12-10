@@ -129,6 +129,14 @@ impl Piece {
         self.range.len()
     }
 
+    pub(crate) fn source(&self) -> &Source {
+        &self.source
+    }
+
+    pub(crate) fn range(&self) -> Range<usize> {
+        self.range.clone()
+    }
+
     pub fn summary(&self) -> TextSummary {
         self.summary
     }

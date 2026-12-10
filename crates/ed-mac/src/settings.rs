@@ -18,6 +18,8 @@ const TAB_SIZE_RANGE: (u64, u64) = (1, 16);
 const JSON_SPACES_RANGE: (u64, u64) = (1, 8);
 const FLUSH_SECONDS_RANGE: (f64, f64) = (1.0, 3600.0);
 const TAB_BAR_TAB_WIDTH_RANGE: (f64, f64) = (60.0, 600.0);
+/// 構文木は文書の約50倍のメモリを使うので、大きすぎる値は受け付けない（32MB で約1.6GB）。
+const SYNTAX_MAX_FILE_MB_RANGE: (f64, f64) = (0.0, 32.0);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -33,6 +35,8 @@ pub struct Settings {
     pub color_scheme: String,
     /// タブバーのタブ1つの幅（ポイント）。収まらない分はタブバーを横にスクロールして見る。
     pub tab_bar_tab_width: f64,
+    /// これより大きい文書（MB）にはシンタックスハイライトを付けない。0 なら付けない。
+    pub syntax_max_file_mb: f64,
 }
 
 impl Default for Settings {
@@ -48,11 +52,17 @@ impl Default for Settings {
             check_for_updates: true,
             color_scheme: crate::color_scheme::DEFAULT_SCHEME.to_owned(),
             tab_bar_tab_width: crate::tab_bar::DEFAULT_TAB_WIDTH,
+            syntax_max_file_mb: 2.0,
         }
     }
 }
 
 impl Settings {
+    /// シンタックスハイライトを付ける文書の大きさの上限（バイト）。0 なら付けない。
+    pub fn syntax_max_bytes(&self) -> usize {
+        (self.syntax_max_file_mb * 1024.0 * 1024.0) as usize
+    }
+
     /// Tab キーで入れる文字列。
     pub fn indent_unit(&self) -> String {
         if self.translate_tabs_to_spaces { " ".repeat(self.tab_size) } else { "\t".to_owned() }
@@ -108,6 +118,10 @@ fn apply(settings: &mut Settings, key: &str, value: &Value) -> Result<(), String
         "tab_bar_tab_width" => {
             settings.tab_bar_tab_width =
                 number_in(value, TAB_BAR_TAB_WIDTH_RANGE).ok_or_else(|| wrong("60〜600 の数"))?.round();
+        }
+        "syntax_max_file_mb" => {
+            settings.syntax_max_file_mb =
+                number_in(value, SYNTAX_MAX_FILE_MB_RANGE).ok_or_else(|| wrong("0〜32 の数"))?;
         }
         "check_for_updates" => settings.check_for_updates = value.as_bool().ok_or_else(|| wrong("true か false"))?,
         "color_scheme" => {

@@ -23,8 +23,9 @@ Rust製の macOS 用テキストエディタ（Sublime Text 風）。設計は [
 - **タブの固定幅と横スクロール（2026-12-11）** — タブは設定 `tab_bar_tab_width`（既定 180pt）の同じ幅で並べ、収まらない分はタブバーの上のスクロールで横に送る。選んだタブは見えるまで自動で送り、ドラッグ中に端へ持っていくと送り続ける。手動確認（m1 の 40〜47・44a・44b）は利用者が確認済み。設計との差と既知の制限は DESIGN.md 11章「タブの固定幅と横スクロール」。
 - **タブの一覧（2026-12-11）** — ⌘P（`showTabList:`、ウインドウ › タブの一覧…、コマンドパレットからも）でコマンドパレットと同じ形の一覧に開いているタブを並べ、名前で絞り込んで選んだタブへ移る。手動確認で見つかった、パレットの行のクリック・プレビュー中のキー・⌘P と ⇧⌘P の取り違えも直した。手動確認（m1 の 48〜55・54a）は利用者が確認済み。設計との差と既知の制限は DESIGN.md 11章「タブの一覧」。
 - **v0.5.0 公開（2026-12-11）** — タブの固定幅と横スクロール、タブの一覧（⌘P）、パレットの行のクリック・プレビュー中のメニューのキーの修正。0.4.0 からの自動更新を利用者が確認した。
+- **シンタックスハイライト（2026-12-11）** — tree-sitter で Rust・JSON／JSONC・Markdown（段落の中・コードブロックも）・JavaScript／TypeScript／TSX・Python に色を付ける。色は配色の `rules`（Sublime の選択子、`foreground` だけ）。専用の構文スレッドで差分の再解析、見えている範囲だけ色分け、届くまでは前の色をずらして描く。設定 `syntax_max_file_mb`（既定 2。構文木が文書の約50倍のメモリを使うため、利用者に確認して 50 から変えた）。手動確認（[docs/manual-test-syntax.md](docs/manual-test-syntax.md) の1〜18）は利用者が確認済み。慣性スクロール中に色が付かなかったのを直した。設計との差と既知の制限は DESIGN.md 11章「シンタックスハイライト」。
 - 次: 未定（UI 用フォントの分離など）。
-- 手動確認手順: 編集とタブ [docs/manual-test-m1.md](docs/manual-test-m1.md)、日本語入力 [docs/manual-test-ime.md](docs/manual-test-ime.md)、未保存復元 [docs/manual-test-m2.md](docs/manual-test-m2.md)、文字コード [docs/manual-test-m3.md](docs/manual-test-m3.md)、大容量 [docs/manual-test-m4.md](docs/manual-test-m4.md)、JSON と検索 [docs/manual-test-m5.md](docs/manual-test-m5.md)、仕上げ [docs/manual-test-m6.md](docs/manual-test-m6.md)、配色 [docs/manual-test-colors.md](docs/manual-test-colors.md)、Markdown のプレビュー [docs/manual-test-markdown.md](docs/manual-test-markdown.md)
+- 手動確認手順: 編集とタブ [docs/manual-test-m1.md](docs/manual-test-m1.md)、日本語入力 [docs/manual-test-ime.md](docs/manual-test-ime.md)、未保存復元 [docs/manual-test-m2.md](docs/manual-test-m2.md)、文字コード [docs/manual-test-m3.md](docs/manual-test-m3.md)、大容量 [docs/manual-test-m4.md](docs/manual-test-m4.md)、JSON と検索 [docs/manual-test-m5.md](docs/manual-test-m5.md)、仕上げ [docs/manual-test-m6.md](docs/manual-test-m6.md)、配色 [docs/manual-test-colors.md](docs/manual-test-colors.md)、Markdown のプレビュー [docs/manual-test-markdown.md](docs/manual-test-markdown.md)、シンタックスハイライト [docs/manual-test-syntax.md](docs/manual-test-syntax.md)
 
 作業の手順は `.claude/skills/` の skill にまとめてある: 機能の仕上げ `rimble-feature-done`、画面の確認 `rimble-visual-check`、設定・コマンドの追加 `rimble-add-setting-or-command`、リリース `rimble-release`。
 
@@ -52,6 +53,8 @@ cargo test --workspace                    # 単体テスト（proptest の回数
 cargo bench -p ed-core                    # 100MB 文書での挿入・削除・行検索の遅延
 cargo bench -p ed-json                    # 100MB の JSON の整形・圧縮
 cargo bench -p ed-search                  # 100MB の文書の検索・すべて置換
+cargo bench -p ed-syntax                  # 構文の初回解析・1文字後の再解析・色分け（SYNTAX_BENCH_MB で大きさ。既定 10）
+cargo run --release -p ed-syntax --example memory -- json 5   # 構文木のメモリの目安（/usr/bin/time -l と一緒に）
 cargo clippy --workspace --all-targets    # lint（警告ゼロ）
 cargo fmt --all                           # 整形（rustfmt.toml: max_width=120）
 scripts/bench-startup.sh 10               # 起動→最初のフレーム表示の時間を10回計測し中央値を出す
@@ -79,23 +82,24 @@ cargo run --release -p ed-update --bin rimble-update-sign -- keygen <秘密鍵�
 | `RIMBLE_FLUSH_INTERVAL_SECS=2` | 未保存の編集をジャーナルへ書き出す間隔（設定の `session_flush_seconds` より優先。既定30秒） |
 | `RIMBLE_DEBUG_TYPE=文字列` | デバッグビルドのみ。起動時の無題タブと開いた各ファイルにその文字列を入力する（キー入力を送れない環境での `kill -9` 復元の確認用） |
 | `RIMBLE_DEBUG_QUIT_AFTER_SECS=2` | デバッグビルドのみ。指定秒後に通常の終了（Cmd+Q と同じ経路）をする |
-| `RIMBLE_DEBUG_ACTIONS="1:showFindBar:,1.5:find=abc,2:findNext:"` | デバッグビルドのみ。「秒:セレクタ」をエディタビューへ順に送る。`find=`・`regex=`（正規表現モード）・`replace=` は検索バーの入力欄、`palette=` はパレットの入力欄に入れる。`palette-enter` はパレットで Enter。`key=super+p` はキーを押し、`click=x;y` はビューの座標（ポイント。`RIMBLE_DUMP_FRAME` の画像は2倍のピクセル）をクリックする（アプリの中だけで作るイベント。システムには送らない）。キー入力を送れない環境での確認用 |
+| `RIMBLE_DEBUG_ACTIONS="1:showFindBar:,1.5:find=abc,2:findNext:"` | デバッグビルドのみ。「秒:セレクタ」をエディタビューへ順に送る。`find=`・`regex=`（正規表現モード）・`replace=` は検索バーの入力欄、`palette=` はパレットの入力欄に入れる。`palette-enter` はパレットで Enter。`key=super+p` はキーを押し、`click=x;y` はビューの座標（ポイント。`RIMBLE_DUMP_FRAME` の画像は2倍のピクセル）をクリックする（アプリの中だけで作るイベント。システムには送らない）。`scroll=-400` は縦にスクロールする（ポイント。負の値で上へ）。キー入力を送れない環境での確認用 |
 | `RIMBLE_DUMP_PREVIEW=/path/x` | デバッグビルドのみ。Markdown のプレビューの HTML を `x.html`、読み終えた後の表示を `x.tiff` に書き出す（WebView は `RIMBLE_DUMP_FRAME` に写らないため） |
 | `RIMBLE_DEBUG_SAVE_AFTER_SECS=10` | デバッグビルドのみ。指定秒後にアクティブなタブを保存する（Cmd+S と同じ経路） |
 
 コマンドライン引数のファイルを開く（`rimble-text a.txt b.txt`）。存在しないパスは空の新規ファイルとして開く。
 
-os_signpost は Instruments の Points of Interest（サブシステム `io.rimble-text`）に出る。キー入力から描画までは `input to frame` 区間。ファイルを開くのは `open file` 区間で、先頭を表示できた時点に `open preview ready` が出る。計算用スレッドの処理は `format json`・`search`・`replace all`・`next occurrence`（⌘D）・`markdown preview` 区間。設定の読み込みは `load config` 区間。
+os_signpost は Instruments の Points of Interest（サブシステム `io.rimble-text`）に出る。キー入力から描画までは `input to frame` 区間。ファイルを開くのは `open file` 区間で、先頭を表示できた時点に `open preview ready` が出る。計算用スレッドの処理は `format json`・`search`・`replace all`・`next occurrence`（⌘D）・`markdown preview` 区間。構文スレッドは `syntax parse`（差分の再解析）・`syntax highlight`（見えている範囲の色分け）区間。設定の読み込みは `load config` 区間。
 
 ## 構成
 
 | クレート | 状態 |
 | --- | --- |
-| ed-core | M4 実装。std のみ。`Text`（永続ピースツリー。`piece_refs`（連続区間はまとめる）/`from_piece_refs`/`from_piece_refs_indexed` でジャーナルから組み直す。`from_indexed` は並列集計の結果から、`from_added` は変換結果の全文から。`read_chunks` は元ファイルを `ByteSource::read_range`（pread）で読む。`char_counts` は長大行の横位置の見積もり用）、`TextSummary`（ベクトル化した集計）、`indent`（選んだ行のインデントの置換列。`Buffer::apply_edits` で適用）、`Buffer`（Undo・保存済み判定・未書き出しの追記内容・`replace_all`）、`Selections`、`edit_selections`、`convert_line_endings` |
+| ed-core | M4 実装。std のみ。`Text`（永続ピースツリー。`piece_refs`（連続区間はまとめる）/`from_piece_refs`/`from_piece_refs_indexed` でジャーナルから組み直す。`from_indexed` は並列集計の結果から、`from_added` は変換結果の全文から。`read_chunks` は元ファイルを `ByteSource::read_range`（pread）で読む。`char_counts` は長大行の横位置の見積もり用）、`TextSummary`（ベクトル化した集計）、`indent`（選んだ行のインデントの置換列。`Buffer::apply_edits` で適用）、`Buffer`（Undo・保存済み判定・未書き出しの追記内容・`replace_all`）、`Selections`、`edit_selections`、`convert_line_endings`、`Text::changed_range`（`diff.rs`。2つのスナップショットの変わった範囲。同じソースの区間はバイトを比べない） |
 | ed-io | M4 実装。`open_text`/`open_text_observed`（`OpenObserver` に先頭の表示と進捗を渡す。文字コード判定は先頭1MB。UTF-8 はセッションの `clones/<id>` へ clonefile→`index.rs` が pread で並列集計・検証、それ以外は UTF-8 に変換してそこへ書く。クローン不可なら64MB 以下はコピー）、`save_text`（`SaveFormat` の文字コード・BOM で一時ファイル→fsync→rename）、`encoding`（`encoding_choices`・判定・変換）、`SessionDir`・`journal`（追記ファイル＋CRC 付きチェックポイント）・`session_file`（session.json）・`restore_buffer` |
 | ed-json | M5 実装。std のみ。`Formatter`（`feed`/`finish` で区切って渡せるストリーミング整形。`token.rs` が字句、`formatter.rs` が構造とインデント）、`format`、`Options{style, jsonc, newline, indent}`（`Indent::Tab`/`Spaces(n)`）、`JsonError{offset, kind}`（日本語の Display） |
 | ed-search | M5 実装。`Query`・`Matcher`（regex::bytes。リテラルはエスケープ、単語単位は `\b(?:…)\b`）、`find_all`（`scan.rs`: 4MB の窓を pread で読む。64KB の重なり）、`find_first`（⌘D 用。受け入れる最初の一致）、`replace_all`（`Text::replace_ranges` で新しいテキスト）、`expand_one` |
 | ed-update | M6 実装。`Manifest`（latest.json。版・https の URL・SHA-256・署名・メモ）、`Version`、`signed_message`（接頭辞・版・SHA-256）、`verify`・`check_archive`・`sign_manifest`、16進の鍵と署名。バイナリ `rimble-update-sign` |
+| ed-syntax | tree-sitter の構文と色分け（AppKit 非依存）。`Language`（拡張子・注入の名前から）、`SyntaxDocument`（`update` で差分の再解析・止められる、`highlight(range)` で `Span` の列。注入も）、`scope`（キャプチャ名→Sublime のスコープ、色分けの番号 `Style`）、`selector`（配色の `scope` の選択子と点数）、`config.rs`（文法と問い合わせ。使う時に作る。規則の優先は後の規則、JSON だけ先の規則） |
 | ed-cli | 雛形のみ |
 | assets/（クレートではない） | `AppIcon.icon`（アプリのアイコン。Icon Composer の書類。`scripts/bundle.sh` が actool で .app に入れる） |
 | site/（クレートではない） | ドキュメントサイト。Astro Starlight・日本語。ページは `site/src/content/docs/`、サイドバーは `site/astro.config.mjs`。Cloudflare Workers（静的アセット、`site/wrangler.jsonc`）の GitHub 連携で rimble-text.io に公開（`docs/deploy-site.md`）。機能を変えたらここも直す |
@@ -112,6 +116,7 @@ ed-mac の主なファイル:
 - JSON・検索・パレット: `compute_worker.rs`（計算用スレッド。JSON・検索・すべて置換。最初に使う時に起こす）、`json_format.rs`／`json_actions.rs`（整形する範囲・設定、応答の振り分け）、`find.rs`（検索結果・次／前・件数・`FindSession`）、`find_bar.rs`（AppKit の部品）、`find_actions.rs`、`palette.rs`（あいまい検索・状態・配置）、`palette_actions.rs`（メニューから候補を集めて実行。タブの一覧も開く）
 - マルチカーソル: `multi_cursor.rs`（⌘D の条件と追加・スキップ、`OccurrenceQueue`、⌃⇧↑↓、⌘⇧L、矩形選択、`word_range`。テストあり）、`multi_cursor_actions.rs`（選択メニューのアクション、⌘D の結果の受け取り、⌥ドラッグ）
 - 設定とキーバインド: `settings.rs`（`Settings`・JSONC の読み取り `parse_jsonc`。既定は `default_settings.jsonc` を埋め込み）、`keymap.rs`（`Stroke`・`Keymap::lookup`/`menu_key`。既定は `default_keymap.jsonc`）、`config_files.rs`（置き場所・読み取り専用の判定・保存で読み直すファイル）、`config_io.rs`（I/O スレッドで既定のファイルを書き出す・読む）、`config_actions.rs`（反映・⌘, で開く）、`key_bindings.rs`（続けて押すキーとメニューにない割り当ての実行）。読み取り専用のタブは `EditorState::writable_tab` が `None` を返す（編集の経路はすべてこれを通す）
+- シンタックスハイライト: `syntax.rs`（結果 `Highlights` の持ち方・編集後にずらす・頼む範囲 `wanted_ranges`・タブごとの `SyntaxView`。テストは `syntax_tests.rs`）、`syntax_worker.rs`（構文スレッド。溜まった依頼をタブごとに最後だけ処理、内容が変わったら解析を止める、構文木は合計の大きさで捨てる。結果はチャネルに入れ、描く時にも取る）、`syntax_actions.rs`（描く直前 `render_now` に頼む・受け取る）、`syntax_colors.rs`（配色の `rules` → 番号ごとの色）。グリフの色は `scene.rs` の `colored_glyphs`（グリフの文字の位置は `text_layout.rs` の `ShapedGlyph::byte`）
 - 配色: `color.rs`（色の書き方の読み取り `parse_color`。テストは `color_tests.rs`）、`color_names.rs`（CSS の色名）、`color_scheme.rs`（`Colors`・組み込みと利用者のファイルの重ね合わせ `load`・画面の部品の色。組み込みは同じ場所の `Rimble Dark.sublime-color-scheme`／`Rimble Light.sublime-color-scheme` を埋め込み。テストは `color_scheme_tests.rs`）。色は `EditorState::colors` にあり、`Painter::colors` で描画へ渡す
 - Markdown のプレビュー: `markdown.rs`（対象の判定・HTML と CSS・CSP。テストあり）、`markdown_refs.rs`（ローカル画像を data: の URL に・相対パスのリンクを file URL に。テストあり）、`preview_file.rs`（HTML の一時ファイル。テストあり）、`preview.rs`（何を出しているか `PreviewSync`・リンクの扱い。テストあり）、`preview_view.rs`（WKWebView のサブクラス `PreviewWebView`（ファイルのドロップを受けて新しいタブで開く）とナビゲーションのデリゲート）、`preview_actions.rs`（切り替え・出し入れ・配置）。プレビュー中は `EditorState::editable_tab` が `None`
 - 自動更新: `update_check.rs`（Info.plist からの設定、署名の確認と版の比較、展開、入れ替えスクリプト。テストあり）、`update_net.rs`（NSURLSession）、`update_actions.rs`（アップデートを確認…、起動10秒後の確認）

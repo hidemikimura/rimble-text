@@ -112,6 +112,18 @@ impl Painter<'_> {
         color: [f32; 4],
         max_width: f64,
     ) -> Result<(), AtlasError> {
+        self.colored_glyphs(layout, x, top, max_width, |_| color)
+    }
+
+    /// `glyphs` と同じだが、文字の色をグリフの文字の位置（行の文字列のバイト位置）から決める。
+    pub fn colored_glyphs(
+        &mut self,
+        layout: &LineLayout,
+        x: f64,
+        top: f64,
+        max_width: f64,
+        mut color_at: impl FnMut(usize) -> [f32; 4],
+    ) -> Result<(), AtlasError> {
         let baseline = top + self.shaper.baseline;
         // 左へ見えなくなったグリフは積まない（長大行の塊は数千文字ある）。幅の広いグリフの分だけ余裕を見る。
         let min_x = -self.shaper.line_height * 2.0;
@@ -132,7 +144,7 @@ impl Painter<'_> {
                 size: [entry.width as f32, entry.height as f32],
                 uv_pos: [entry.x as f32, entry.y as f32],
                 uv_size: [entry.width as f32, entry.height as f32],
-                color,
+                color: color_at(glyph.byte),
                 kind: if entry.is_color { KIND_COLOR_GLYPH } else { KIND_MASK_GLYPH },
                 _pad: [0; 3],
             });
@@ -225,7 +237,15 @@ fn draw_span(p: &mut Painter<'_>, tab: &Tab, marks: &Marks<'_>, v: &SpanView<'_>
     let selections = marks.selections;
     range_rects(p, marks.matches.iter().cloned(), p.colors.find_highlight, v);
     range_rects(p, selections.iter().filter(|s| !s.is_empty()).map(Selection::range), p.colors.selection, v);
-    p.glyphs(v.layout, v.origin_x, v.top, p.colors.foreground, f64::INFINITY)?;
+    let highlights = tab.view.syntax.highlights.as_ref();
+    let (colors, display) = (p.colors, v.display);
+    p.colored_glyphs(v.layout, v.origin_x, v.top, f64::INFINITY, |byte| {
+        let in_marked = display.marked.as_ref().is_some_and(|m| m.contains(&byte));
+        match highlights {
+            Some(h) if !in_marked => colors.syntax_color(h.style_at(display.buffer_offset(byte))),
+            _ => colors.foreground,
+        }
+    })?;
     underlines(p, v.layout, v.display, v.origin_x, v.top);
     let primary_head = tab.view.selections.primary().head;
     for sel in selections.iter().filter(|s| long_line::caret_in(&v.span, v.line, s.head)) {

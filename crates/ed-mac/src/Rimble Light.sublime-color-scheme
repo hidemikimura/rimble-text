@@ -10,6 +10,14 @@
 		"gold": "#f0b429",
 		"grey": "#9ba1a9",
 		"dark-grey": "#3d434b",
+		"comment": "#8a8f99",
+		"red": "#c4434a",
+		"orange": "#b8661c",
+		"yellow": "#946e00",
+		"green": "#4f8a2c",
+		"cyan": "#16808a",
+		"syntax-blue": "#2f66c0",
+		"purple": "#8a45b8",
 	},
 	"globals": {
 		"background": "var(background)",
@@ -23,5 +31,15 @@
 		"gutter_foreground": "var(grey)",
 		"gutter_foreground_highlight": "var(dark-grey)",
 	},
-	"rules": [],
+	// シンタックスハイライト（scope は Sublime と同じ選択子。使うのは foreground だけ）。
+	"rules": [
+		{ "name": "コメント", "scope": "comment, text.html.markdown punctuation.definition", "foreground": "var(comment)" },
+		{ "name": "文字列", "scope": "string, markup.raw", "foreground": "var(green)" },
+		{ "name": "数値・定数", "scope": "constant.numeric, constant.language, constant.other, variable.parameter, entity.other.attribute-name, markup.bold", "foreground": "var(orange)" },
+		{ "name": "エスケープ・正規表現", "scope": "constant.character.escape, string.regexp, keyword.operator, markup.underline.link, string.other.link", "foreground": "var(cyan)" },
+		{ "name": "キーワード", "scope": "keyword, markup.italic", "foreground": "var(purple)" },
+		{ "name": "型", "scope": "storage.type, entity.name.type, support.type", "foreground": "var(yellow)" },
+		{ "name": "関数・見出し", "scope": "entity.name.function, support.function, support.macro, markup.heading", "foreground": "var(syntax-blue)" },
+		{ "name": "キー・タグ・self", "scope": "meta.mapping.key string, entity.name.tag, variable.language, entity.name.label", "foreground": "var(red)" },
+	],
 }

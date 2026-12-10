@@ -151,6 +151,9 @@ impl EditorView {
         };
         if let Some(buffer_id) = closed {
             self.io().send(IoRequest::DeleteBuffer { id: buffer_id });
+            if let Some(syntax) = self.ivars().syntax.get() {
+                syntax.close(id);
+            }
         }
         self.after_change(false);
     }

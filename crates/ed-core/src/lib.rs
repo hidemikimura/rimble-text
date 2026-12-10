@@ -3,6 +3,7 @@
 //! UI 非依存で std のみに依存する（テストは proptest を使う）。設計は docs/DESIGN.md 4章。
 
 mod buffer;
+mod diff;
 mod edit;
 mod history;
 mod indent;
@@ -15,6 +16,7 @@ mod tree;
 mod words;
 
 pub use buffer::Buffer;
+pub use diff::{CompareLimitExceeded, TextChange};
 pub use edit::{Edit, edit_selections};
 pub use history::{EditKind, GROUP_INTERVAL, History, Revision};
 pub use indent::{MAX_INDENT_LINES, indent_edits, selected_lines, unindent_edits};

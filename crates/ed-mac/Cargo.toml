@@ -28,5 +28,6 @@ ed-io.workspace = true
 crossbeam-channel.workspace = true
 ed-json.workspace = true
 ed-search.workspace = true
+ed-syntax.workspace = true
 serde_json.workspace = true
 ed-update.workspace = true

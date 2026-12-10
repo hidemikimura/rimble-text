@@ -42,6 +42,8 @@ pub struct EditorIvars {
     pub(crate) io: OnceCell<IoWorker>,
     /// 計算用スレッド（JSON・検索。最初に使う時に起こす）。
     pub(crate) compute: OnceCell<ComputeWorker>,
+    /// 構文スレッド（シンタックスハイライト。最初に色を付ける時に起こす）。
+    pub(crate) syntax: OnceCell<crate::syntax_worker::SyntaxWorker>,
     /// 検索バー（最初に開く時に作る）。
     pub(crate) find_bar: OnceCell<FindBar>,
     /// Markdown のプレビューの WebView（最初にプレビューの HTML が届いた時に作る）。
@@ -578,6 +580,7 @@ impl EditorView {
             redraw_pending: Cell::new(false),
             io: OnceCell::new(),
             compute: OnceCell::new(),
+            syntax: OnceCell::new(),
             find_bar: OnceCell::new(),
             preview_view: OnceCell::new(),
             palette_field: OnceCell::new(),
@@ -630,6 +633,7 @@ impl EditorView {
     fn render_now(&self) {
         let Some(layer) = self.ivars().metal_layer.get() else { return };
         self.sync_geometry();
+        self.request_syntax();
         self.ivars().state.borrow_mut().render(layer);
     }
 

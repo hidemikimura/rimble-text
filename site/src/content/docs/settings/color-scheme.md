@@ -61,7 +61,7 @@ Sublime Text と同じく、自分のファイルの `variables` と `globals` �
 
 ## 使う色（globals）
 
-シンタックスハイライトはまだないので、`rules` は読み飛ばし、次の `globals` だけを使います。
+画面の色には次の `globals` を使います。文字の色分けは `rules` で決めます（[下](#シンタックスハイライトの色rules)）。
 
 | 名前 | 使う場所 | ない時 |
 | --- | --- | --- |
@@ -77,6 +77,49 @@ Sublime Text と同じく、自分のファイルの `variables` と `globals` �
 | `accent` | タブの未保存の印 | カーソルの色 |
 
 背景が暗い配色では、タイトルバーと検索バーの入力欄も暗い外観になります。
+
+## シンタックスハイライトの色（rules）
+
+`rules` の各規則の `scope` と `foreground` で、[シンタックスハイライト](/guide/syntax-highlighting/)の文字の色を決めます。自分のファイルの `rules` は、組み込みの配色の規則の後ろに足されます。
+
+```jsonc title="Rimble Dark.sublime-color-scheme"
+{
+	"rules": [
+		// コメントを緑に
+		{ "scope": "comment", "foreground": "#6a9955" },
+		// Python の文字列だけ黄色に
+		{ "scope": "source.python string", "foreground": "var(yellow)" },
+	],
+}
+```
+
+`scope` は Sublime Text と同じ書き方です。
+
+- `string` は `string.quoted` などにも当たります（ドットで区切った前方一致）。
+- `,` で区切るとどれかに当たれば使います（`comment, string`）。
+- 空白で区切ると外側から順に並んでいる時に当たります（`source.json meta.mapping.key string` は JSON のキー）。
+- `-` の後ろに当たるものは外します（`string - source.json`）。
+
+複数の規則が当たる時は、より詳しく当たった規則を使い、同じなら後の規則を使います。
+
+文字に付くスコープ:
+
+| スコープ | 付く所 |
+| --- | --- |
+| `comment`・`comment.block.documentation` | コメント・文書コメント |
+| `string.quoted`・`string.regexp` | 文字列・正規表現 |
+| `constant.numeric`・`constant.language`・`constant.other`・`constant.character.escape` | 数値・`true` や `null`・定数・エスケープ |
+| `keyword`・`keyword.operator` | キーワード・演算子 |
+| `storage.type`・`entity.name.type` | 組み込みの型・型の名前 |
+| `entity.name.function`・`support.function`・`support.macro` | 関数・組み込みの関数・マクロ |
+| `variable.parameter`・`variable.language`・`variable.other.member` | 引数・`self` や `this`・フィールド |
+| `entity.name.tag`・`entity.other.attribute-name` | JSX のタグ・属性 |
+| `meta.mapping.key string.quoted` | JSON のキー |
+| `markup.heading`・`markup.bold`・`markup.italic`・`markup.raw`・`markup.underline.link` | Markdown の見出し・強調・コード・リンク |
+
+外側には言語のスコープ（`source.rust`・`source.json`・`text.html.markdown`・`source.js`・`source.ts`・`source.tsx`・`source.python`）があります。
+
+使うのは `foreground` だけです。`font_style`（太字・斜体）・`background`・`selection_foreground` は使いません。
 
 ## 色の書き方
 
@@ -97,4 +140,4 @@ Sublime Text と同じく、自分のファイルの `variables` と `globals` �
 
 ## 書き間違えた時
 
-読めない色・ない変数・変数の循環があると、保存した時に「Settings.jsonc に誤りがあります」と配色のファイル名と理由を知らせます。その色だけを既定の色にして、ほかの色は反映します。`color_scheme` のファイルが見つからない時は、Rimble Dark を使います。
+読めない色・ない変数・変数の循環・`scope` のない規則があると、保存した時に「Settings.jsonc に誤りがあります」と配色のファイル名と理由を知らせます。その色だけを既定の色にして、ほかの色は反映します。`color_scheme` のファイルが見つからない時は、Rimble Dark を使います。

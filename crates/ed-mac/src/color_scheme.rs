@@ -2,13 +2,14 @@
 //!
 //! 設定の `color_scheme` にファイル名を書く。組み込みの配色（`BUILTIN`）と、設定ファイルの置き場所に置いた
 //! 同じ名前のファイルを Sublime と同じく重ねる（`variables`・`globals` は利用者の値で上書き、`rules` は後ろに足す）。
-//! シンタックスハイライトはまだないので、使うのは `globals` だけ（`rules` は読み飛ばす）。
+//! `globals` は画面の色に、`rules` はシンタックスハイライトの色（`syntax_colors`）に使う。
 //! タブバー・ステータスバー・パレットの色は、Sublime の Adaptive テーマと同じく背景と文字の色から作る。
 
 use serde_json::{Map, Value};
 
 use crate::color::{Rgba, parse_color};
 use crate::settings::parse_object;
+use crate::syntax_colors::{self, SyntaxColors};
 
 pub const EXTENSION: &str = "sublime-color-scheme";
 pub const DEFAULT_SCHEME: &str = "Rimble Dark.sublime-color-scheme";
@@ -67,6 +68,15 @@ pub struct Colors {
     pub warning: [f32; 4],
     /// 背景が暗いか（検索バーの入力欄とウィンドウの外観を合わせる）。
     pub dark: bool,
+    /// シンタックスハイライトの色（`ed_syntax::Style` の番号で引く）。
+    pub syntax: SyntaxColors,
+}
+
+impl Colors {
+    /// 色分けの番号の文字の色（規則がなければ文字の既定の色）。
+    pub fn syntax_color(&self, style: ed_syntax::Style) -> [f32; 4] {
+        self.syntax.get(usize::from(style.0)).copied().flatten().unwrap_or(self.foreground)
+    }
 }
 
 impl Default for Colors {
@@ -111,6 +121,7 @@ pub fn load(setting: &str, read_user: impl FnOnce(&str) -> Option<Result<String,
 struct SchemeFile {
     variables: Map<String, Value>,
     globals: Map<String, Value>,
+    rules: Vec<Value>,
 }
 
 impl SchemeFile {
@@ -118,18 +129,24 @@ impl SchemeFile {
     fn merged(mut self, user: SchemeFile) -> SchemeFile {
         self.variables.extend(user.variables);
         self.globals.extend(user.globals);
+        self.rules.extend(user.rules);
         self
     }
 }
 
 fn parse_file(text: &str) -> Result<SchemeFile, String> {
     let mut object = parse_object(text)?;
+    let rules = match object.remove("rules") {
+        None => Vec::new(),
+        Some(Value::Array(rules)) => rules,
+        Some(_) => return Err("\"rules\" は [ ] で囲んだ配列にしてください".to_owned()),
+    };
     let mut take = |key: &str| match object.remove(key) {
         None => Ok(Map::new()),
         Some(Value::Object(map)) => Ok(map),
         Some(_) => Err(format!("\"{key}\" は {{ }} で囲んだオブジェクトにしてください")),
     };
-    Ok(SchemeFile { variables: take("variables")?, globals: take("globals")? })
+    Ok(SchemeFile { variables: take("variables")?, globals: take("globals")?, rules })
 }
 
 /// globals の色を解決し、足りない色と画面の部品の色を作る。
@@ -156,6 +173,7 @@ fn resolve(scheme: &SchemeFile, problems: &mut Vec<String>) -> Colors {
     let gutter_foreground = global("gutter_foreground").unwrap_or(foreground.mix(background, 0.5));
     let gutter_highlight = global("gutter_foreground_highlight").unwrap_or(foreground);
     let accent = global("accent").unwrap_or(caret);
+    let syntax = syntax_colors::resolve(&scheme.rules, &mut |name| variable(scheme, name, 0), problems);
     adaptive(Editor {
         background,
         foreground,
@@ -168,6 +186,7 @@ fn resolve(scheme: &SchemeFile, problems: &mut Vec<String>) -> Colors {
         gutter_highlight,
         accent,
         dark,
+        syntax,
     })
 }
 
@@ -195,6 +214,7 @@ struct Editor {
     gutter_highlight: Rgba,
     accent: Rgba,
     dark: bool,
+    syntax: SyntaxColors,
 }
 
 /// 画面の部品の色を背景と文字の色から作る（Sublime の Adaptive テーマと同じ考え）。
@@ -227,6 +247,7 @@ fn adaptive(e: Editor) -> Colors {
         palette_selected: e.selection.with_alpha((e.selection.a + 0.2).min(1.0)).to_array(),
         warning: warning.to_array(),
         dark: e.dark,
+        syntax: e.syntax,
     }
 }
 

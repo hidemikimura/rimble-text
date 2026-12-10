@@ -356,7 +356,7 @@ M0で最大のリスク（自前描画とIME）を先に潰し、M5で必須7機
 決定（利用者に確認済み）: Sublime Text と同じ `.sublime-color-scheme` の形。組み込みは暗い（Rimble Dark、既定）と明るい（Rimble Light）の2つで、どちらも独自の色。OS のライト・ダークでは切り替えない。タブバー・ステータスバー・パレットの色は配色から作る（Sublime の Adaptive テーマと同じ考え）。
 
 - 設定の `color_scheme` にファイル名を書く（拡張子は省略可。`Packages/…/X.sublime-color-scheme` のようなパスは名前だけを使う）。組み込みの配色と、設定ファイルの置き場所にある同じ名前のファイルを重ねる（`variables`・`globals` は利用者の値で上書き、`rules` は後ろに足す）。組み込みにない名前なら、置き場所のファイルだけを使う。どちらもなければ既定の配色にして知らせる。
-- シンタックスハイライトはまだないので、使うのは `globals` だけ（`rules` は読み飛ばす）。使う globals: `background`・`foreground`・`caret`・`line_highlight`・`selection`・`find_highlight`・`gutter`・`gutter_foreground`・`gutter_foreground_highlight`・`accent`（未保存の印）。足りない色は背景と文字の色から作る。
+- `rules` はシンタックスハイライトで使う（11章「シンタックスハイライト」）。使う globals: `background`・`foreground`・`caret`・`line_highlight`・`selection`・`find_highlight`・`gutter`・`gutter_foreground`・`gutter_foreground_highlight`・`accent`（未保存の印）。足りない色は背景と文字の色から作る。
 - 色の書き方: `#RGB`・`#RGBA`・`#RRGGBB`・`#RRGGBBAA`、`rgb()`・`rgba()`・`hsl()`・`hsla()`・`hwb()`、CSS の色名 148 個と `transparent`、`var()`、`color()` の調整（`alpha()`/`a()`・`lightness()`/`l()`・`saturation()`/`s()`。`+ 10%` のような相対値も可、`blend()`・`blenda()`・`min-contrast()`）。`blend(色 割合)` の割合は Sublime の文書に意味が書かれていないため「元の色を残す割合」と解釈した（`color(white blend(black 75%))` は 75% の白）。`blend` は元の色の不透明度を保ち、`blenda` は不透明度も混ぜる。
 - 読み込みは設定と同じく I/O スレッド（`config_io::load`）で、色の解決まで済ませてメインスレッドへ渡す。起動時は最初のフレームの前に届く。設定の置き場所の `.sublime-color-scheme` を保存すると設定ごと読み直す。
 - 「配色をカスタマイズ…」（Rimble Text メニュー）は、今の配色が組み込みなら `Default Color Schemes/<名前>` に読み取り専用の写しを書き出し、利用者のファイル（なければ雛形）と並べて開く。自分の配色ならそのファイルだけを開く。
@@ -481,6 +481,90 @@ M0で最大のリスク（自前描画とIME）を先に潰し、M5で必須7機
 - タブを閉じる・並べ替えるなど、一覧の上でタブを操作することはできない（選んで移るだけ）。
 - フォルダでは絞り込めない（同じ名前のタブは右のフォルダで見分ける）。
 
+### シンタックスハイライト（2026-12-11）
+
+利用者の依頼: シンタックスハイライトを進める。利用者に確認済み: 最初の対象は Rust・JSON／JSONC・Markdown・JavaScript／TypeScript・Python。色は配色（`.sublime-color-scheme`）の `rules` で決める。設計を先に書いて合意してから実装する。
+
+以下の案は利用者に確認済み（2026-12-11）。実装で変えた所は後ろの「実装上の補足」に書く。
+
+構成
+
+- 新しいクレート `ed-syntax`（AppKit 非依存。単体テストあり）。tree-sitter と各言語の文法クレート、ハイライトの問い合わせ（各文法クレートに入っている `highlights.scm` など）、キャプチャ名→スコープの対応、スコープの当てはめ（配色の `rules` の `scope` の選択子）を持つ。
+- 使うクレート: `tree-sitter`、`tree-sitter-rust`・`tree-sitter-json`・`tree-sitter-md`（ブロックとインライン）・`tree-sitter-javascript`・`tree-sitter-typescript`（TS と TSX）・`tree-sitter-python`。版は着手時に `cargo info` で確かめる。`tree-sitter-highlight` は使わない（文書全体を1つの連続した `&[u8]` で渡す必要があり、mmap の大きな文書や差分の再解析と合わないため）。問い合わせは `tree-sitter` の `Query`／`QueryCursor` で直接走らせる。
+- 文法は使う時に初めて読み込む（最初のフレームに不要なため。起動シーケンスの「ハイライトは後」のとおり）。
+
+言語の決め方
+
+- 拡張子で決める: `.rs`／`.json`・`.jsonc`（設定・キーバインドのファイルも）・`.md`・`.markdown`／`.js`・`.mjs`・`.cjs`・`.jsx`／`.ts`・`.mts`・`.cts`／`.tsx`／`.py`・`.pyi`。それ以外と無題のタブは色を付けない。
+- 名前を付けて保存などで拡張子が変われば言語を決め直す。言語を手で選ぶメニューは初版では作らない。
+
+スレッドと差分の再解析
+
+- 専用の構文スレッドを1つ持つ（計算用スレッドとは分ける。10GB の検索中も入力した行の色を待たせないため）。最初に色を付ける時に起こす。結果はメインキューへ戻す。
+- 構文スレッドがタブごとに tree-sitter の `Tree` と、それを作った内容（`Text`）を持つ。メインスレッドは描く前に今の `Text`（スナップショット）と色が欲しい範囲を送る。構文スレッドは前の内容との差分（`Text::changed_range`）から `InputEdit` を作る（編集の経路ごとに位置を送らなくて済む）。構文スレッドは `Tree::edit` してから差分で再解析する。文書は `Parser::parse_with_options` に塊ごとに読ませる（`Text::for_each_chunk`／`read_chunks`。全文を連続したメモリに写さない）。
+- 送られてくる版が追い越したら、解析中のものは進み具合のコールバックで止めて新しい版から解析し直す（入力が続く間は最後の版だけ解析する）。
+- 色の問い合わせは見えている行（と上下に1画面分）のバイト範囲だけに `QueryCursor::set_byte_range` をかける。結果は「行ごとの（バイト範囲, スタイルの番号）の列」でメインスレッドへ返し、メインスレッドは版と行で持つ。スクロールで見えていない行が出たら、その行だけ問い合わせる。
+- 編集してから結果が届くまでは、前の色を編集の位置でずらして使う（入力のたびに色が消えて点滅しないため）。編集した行は届くまで前の行の色の続きを使う。
+
+大きなファイル・長い行
+
+- 設定 `syntax_max_file_mb`（既定 2。案では 50 だったが、実測の後に変えた。下の「決定」）を超える文書と、読み込み・集計中の文書には色を付けない。0 なら全く付けない（ハイライトを切る設定を兼ねる）。
+- 長大行（M4 の塊で描く行）は、問い合わせを見えている塊の範囲に絞る。解析自体は文書全体なので、上限のサイズまでで済む。
+
+色の決め方（配色の `rules`）
+
+- tree-sitter のキャプチャ名（`keyword`・`string`・`comment`・`function`・`type`・`number`・`constant.builtin`・`variable.parameter`・`property`・`operator`・`punctuation.delimiter`・`markup.heading` など）を、Sublime の標準のスコープ名（`keyword`・`string.quoted`・`comment`・`entity.name.function`／`variable.function`・`storage.type`／`entity.name.type`・`constant.numeric`・`constant.language`・`variable.parameter`・`variable.other.member`・`keyword.operator`・`punctuation.separator`・`markup.heading` など）へ対応付ける表を持つ。各スパンのスコープは「`source.<言語>` ＋ 対応先」（Markdown は `text.html.markdown`）。
+- 配色の `rules` は `scope`・`foreground` を使う。選択子は Sublime の部分集合: `,`（どれか）・空白区切り（祖先→子孫。ここでは言語のスコープとスパンのスコープの2段）・`-`（除く）・ドットで区切った前方一致。複数当たれば Sublime と同じく、より詳しく当たったもの（右側の要素の一致の長さ→要素の数）を、同点なら後の規則を使う。`foreground` は globals と同じ色の書き方（`var()`・`color()` も）。
+- 初版で読み飛ばすもの: `background`・`font_style`（太字・斜体はフォントの種類を増やす必要がある）・`selection_foreground`・`foreground_adjust` 、`foreground` の配列（グラデーション）。
+- 組み込みの Rimble Dark・Rimble Light に `rules` を足す（キーワード・文字列・コメント・数値・関数・型・定数・見出しなど十数個）。「配色をカスタマイズ…」の雛形はそのまま（`rules` は後ろに足す）。
+- スタイルは配色を読む時に解決して番号を振る（配色が変わったら番号を振り直して見えている行を問い合わせ直す）。メインスレッドの描画は番号→色の配列を引くだけ。
+
+描画
+
+- `Painter::glyphs` の1色の代わりに、行のスパン（バイト範囲→色）でグリフの色を変える（グリフのクラスタの始まりのバイトで引く）。色のないところ・カラー絵文字は今のまま。選択範囲の文字の色は変えない（Sublime の既定と同じ）。
+- IME の未確定文字列の中は色を付けない（未確定の間は前の色をずらしたものも使わない）。
+
+性能
+
+- ベンチマーク: `cargo bench -p ed-syntax`（`SYNTAX_BENCH_MB` で大きさを変える。既定 10MB）で Rust・JSON・Markdown の初回解析、1文字入力の後の差分の再解析、見えている範囲の問い合わせ。os_signpost の区間 `syntax parse`・`syntax highlight`。
+- 目標: 1文字の入力から色の付いたフレームまで、10MB 以下の文書で 16ms 以内（それより遅い時は前の色をずらしたもので先に描き、届いたら描き直す）。
+- .app の大きさは文法の分だけ増える（着手時に測って報告する）。
+
+確かめ方
+
+- `ed-syntax` の単体テスト（言語の決め方、キャプチャ→スコープ、選択子の当てはめと点数、差分の再解析の結果が全文の解析と同じになるプロパティテスト）。ed-core の `changed_range` もプロパティテスト（ランダム編集の後、文字列で求めた先頭・末尾の共通部分と同じ）。
+- 画面は `rimble-visual-check` の手順（`RIMBLE_DUMP_FRAME`）で各言語のサンプルを開いて確かめる。手動確認の手順 `docs/manual-test-syntax.md` を作る。
+
+決定（実測の後に利用者に確認済み、2026-12-11）
+
+- `syntax_max_file_mb` の既定は 2（案の 50 から変えた）。設定できるのは 0〜32（32MB で構文木は約1.6GB）。tree-sitter の構文木は文書の約40〜55倍のメモリを使う（Apple Silicon の実測で、JSON・Rust の 1MB→約45〜60MB、5MB→約210〜290MB、10MB→約420〜570MB、50MB→約2.0〜2.8GB。初回の解析は 50MB で3〜4秒）。2MB なら1つあたり最大約100MB で、再解析も Rust・JSON で 16ms 前後に収まる。
+- 構文スレッドが持つ構文木は、元の文書の大きさの合計が上限の4倍（既定 8MB）まで。超えたら最も長く使っていないものから捨てる（今使った文書は捨てない）。捨てたタブは次に表示した時に初めから解析し直す。
+
+実装上の補足
+
+- ed-core に `Text::changed_range(new, compare_limit)` を足した（`diff.rs`）。同じソース（元ファイルは同じ写像、追記は同じセグメントの `Arc`）の同じ位置の区間はバイトを比べずに飛ばし、違うソースの区間だけバイトを比べる。比べる量が `compare_limit` を超えたら諦める（メインスレッドで色をずらす時は 64KB まで。再読み込みで全文が変わった時など）。構文スレッドは上限なしで使う。
+- 頼む範囲（`syntax::wanted_ranges`）: 見えている行の、描く部分（長大行は見えている塊、短い行は行全体）を「見えている部分」とし、上下に1画面分を足した行の範囲が 256KB 以下ならそれを、超えるなら見えている部分の左右に 8KB を足した範囲を頼む。見えている部分がすべて色分け済みか、同じ内容で頼み済みなら頼まない。描く直前（`render_now`）に確かめるので、編集・スクロール・タブの切り替え・開き直しのどの経路でも同じ。
+- 届くまでの色: 内容が変わったら、変わった範囲で前の色をずらす（`Highlights::shifted_to`）。挿入だけの時、その直前で終わる色はそこまで伸ばす（打っている語の色が続く）。変わった位置から後ろは（コメントや文字列が閉じなくなるなど）色が変わりうるので色分け済みから外し、頼み直す（消しただけの編集・見えている範囲より前の編集も同じ）。言語が変わったら（名前を付けて保存で拡張子が変わった時）前の色を捨てる。
+- 結果の受け取り: 構文スレッドは結果をチャネルに入れ、メインキューへ知らせる。描く直前（`render_now`）にもチャネルから取る。慣性スクロール中はイベントと描画が続いてメインキューへの知らせが後回しになり、止まるまで色が付かなかったため（手動確認で見つかった）。
+- 解析の打ち切り: タブごとの通し番号（内容が変わった依頼で進める）を `AtomicU64` で構文スレッドと共有し、解析の進み具合のコールバックで違っていたら止める。止めたら結果は返さない。スクロールだけの依頼では止めない。
+- 規則の優先: 同じノードに複数の規則が当たったら、問い合わせで後の規則を使う（tree-sitter-highlight 0.27 と同じ。各文法の問い合わせは一般的な規則を先に書いてある）。JSON だけは先の規則（キーの `@string.special.key` が `@string` より先にあり、後の規則ではキーと値が同じ色になる）。入れ子なら内側のノードの色。
+- 問い合わせ: Rust・JSON・Python は各文法クレートの `highlights.scm`。JavaScript は `highlights.scm`＋`highlights-jsx.scm`。TypeScript は JavaScript の分の後ろに TS の分を足し、TSX は JSX の分も足す（後の規則が勝つので TS が優先）。`highlights-params.scm` は文法クレートが定数で公開していないので使わない。
+- 注入: Rust（マクロの中の token tree）と Markdown（段落・見出しの中を `markdown_inline`、コードブロックを情報文字列の言語）。JavaScript の注入（正規表現・JSDoc・タグ付きテンプレート）は対象の言語がないので使わない。注入する範囲は名前のある子ノードを除く（Markdown の `inline` の中の `*` などの記号は名前のない子で、中身の一部）。注入の中身は依頼のたびに見えている範囲の分だけ解析する（1MB を超える中身・3段より深い入れ子は解析しない）。
+- キャプチャ名 → スコープの表は `ed_syntax::scope`。長い名前が表になければ短い名前の行を使う（`function.method` → `function`）。`none` は外側の色を消す。色分けの番号 `Style` は「言語 × 表の行」で、配色を読む時に番号ごとの色の表（`syntax_colors.rs`）を作る。規則の当てはまらない番号は文字の既定の色（ただし外側の色は上書きする）。
+- 描画: グリフに行の文字列での UTF-8 の位置を持たせた（`CTRun` の文字の位置から）。その位置を `DisplayLine::buffer_offset` で文書の位置にして色を引く。IME の未確定文字列の中は文字の既定の色。選択範囲の中も色を変えない。
+- 組み込みの配色に規則を8つ足した（コメント・文字列・数値と定数・エスケープと演算子・キーワード・型・関数と見出し・JSON のキーとタグ）。
+- 計測（Apple Silicon、`cargo bench -p ed-syntax`）: 1MB で、初回の解析は Rust 74ms・JSON 56ms・Markdown 111ms、文字列の中の1文字の後の再解析は Rust 6.9ms・JSON 1.7ms・Markdown 26ms、見えている範囲の色分けは Rust 1.1ms・JSON 0.5ms・Markdown 7.2ms。10MB では再解析が Rust 97ms・JSON 30ms・Markdown 265ms（tree-sitter の差分の再解析が最上位の項目の数に比例するため）。解析は構文スレッドで行い、間に合わない間は前の色をずらして描くので入力は止まらない。
+- 起動時間は変わらない（最初のフレームは色なし。構文スレッドは最初に色を付ける時に起こし、文法も使う時に読む）。実行ファイルは文法の分だけ大きくなった（2.75MB → 8.68MB。主に TypeScript・TSX の表）。
+
+既知の制限（シンタックスハイライト）
+
+- Markdown は 1MB でも1文字の入力から色が付くまで 30ms 前後かかる（再解析と、段落ごとの注入の解析）。
+- 配色の `rules` の `font_style`（太字・斜体）・`background`・`selection_foreground`・`foreground_adjust`・配列の `foreground` は使わない。言語のスコープだけに当たる規則（`source.rust` など、文書全体の文字の色）も使わない。
+- 言語は拡張子だけで決める（手で選ぶメニュー・シバン・`#!/usr/bin/env python` の判定はない）。
+- tree-sitter-rust 0.24.2 の「全て大文字の識別子は定数」の規則は正規表現の誤り（末尾に `'`）で当たらないので、定数は型と同じ色になる。
+- tree-sitter に渡す行・列は ed-core と同じく CR だけの改行も行に数える（tree-sitter は LF だけを数える）。色分けはバイト位置で決まるので見た目には影響しない。
+- 上限を超える文書・読み込み中・集計中の文書には色を付けない。上限を超えるまで編集で大きくした文書は、その時点で色が消える。
+
 ## 12. リスクと決定事項
 
 最大のリスクは自前エディタビューの作業量です。コアをUI非依存にしておくことで、GPUI系への切替を保険にします。
@@ -500,7 +584,7 @@ M0で最大のリスク（自前描画とIME）を先に潰し、M5で必須7機
 | UI方式 | AppKit直接（objc2）＋自前描画 |
 | 対応環境 | macOS 26.7以降、Apple Siliconのみ |
 | 配布方法 | 直接配布（Developer ID署名＋公証） |
-| シンタックスハイライト | MVPには含めない。将来対応する |
+| シンタックスハイライト | MVPには含めない。MVP 後に tree-sitter で対応した（11章「シンタックスハイライト」） |
 | プラグイン機構 | 将来持つ。コマンド体系をその前提で設計する |
 | flush間隔の既定値 | 30秒 |
 

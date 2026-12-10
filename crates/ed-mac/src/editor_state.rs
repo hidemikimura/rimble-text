@@ -120,6 +120,11 @@ impl EditorState {
         self.shaper.line_height
     }
 
+    /// 長大行の塊の横位置の見積もりに使う文字の幅。
+    pub fn char_widths(&self) -> crate::long_line::CharWidths {
+        self.shaper.char_widths()
+    }
+
     pub fn geometry(&self) -> Geometry {
         let lines = self.workspace.active().document.buffer.text().line_count();
         Geometry::new(self.view_size.width, self.view_size.height, lines, self.digit_width)

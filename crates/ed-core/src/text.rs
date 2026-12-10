@@ -152,6 +152,24 @@ impl Text {
     }
 
     /// 同じスナップショット（同じルート）か。保存済み判定に使う。
+    pub(crate) fn root(&self) -> &Node {
+        &self.root
+    }
+
+    /// `self` から `new` への変わった範囲（先頭と末尾の共通部分を除いた残り）。同じ内容なら `None`。
+    /// 同じソースの同じ区間はバイトを比べないので、編集が少なければ O(ピース数 + 変わったバイト数)。
+    /// ソースが違う区間のバイトを比べる量が `compare_limit` を超えたら諦める（メインスレッドで O(n) にしないため）。
+    pub fn changed_range(
+        &self,
+        new: &Text,
+        compare_limit: usize,
+    ) -> Result<Option<crate::TextChange>, crate::CompareLimitExceeded> {
+        if self.ptr_eq(new) {
+            return Ok(None);
+        }
+        crate::diff::changed_range(self, new, compare_limit)
+    }
+
     pub fn ptr_eq(&self, other: &Text) -> bool {
         Arc::ptr_eq(&self.root, &other.root)
     }

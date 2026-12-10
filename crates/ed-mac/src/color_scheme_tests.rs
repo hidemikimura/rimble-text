@@ -118,3 +118,29 @@ fn translucent_gutter_is_drawn_over_the_background() {
     assert!(problems.is_empty(), "{problems:?}");
     assert!(near(colors.gutter, [0.5, 0.5, 0.5, 1.0]), "{:?}", colors.gutter);
 }
+
+fn syntax_color_of(colors: &Colors, stack: &[&str]) -> Option<[f32; 4]> {
+    let (style, _) = ed_syntax::Style::all().find(|(_, s)| s == stack)?;
+    colors.syntax[usize::from(style.0)]
+}
+
+#[test]
+fn builtin_schemes_color_the_main_scopes() {
+    for (name, _) in BUILTIN {
+        let (colors, _) = load(name, none);
+        for scope in ["comment", "string.quoted", "keyword", "entity.name.function", "constant.numeric"] {
+            assert!(syntax_color_of(&colors, &["source.rust", scope]).is_some(), "{name}: {scope}");
+        }
+        let key = syntax_color_of(&colors, &["source.json", "meta.mapping.key", "string.quoted"]);
+        assert_ne!(key, syntax_color_of(&colors, &["source.json", "string.quoted"]), "{name}");
+    }
+}
+
+#[test]
+fn user_rules_are_added_after_builtin_rules() {
+    let user = r##"{ "rules": [ { "scope": "string", "foreground": "#ff0000" } ] }"##;
+    let (colors, problems) = load(DEFAULT_SCHEME, |_| Some(Ok(user.to_owned())));
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(syntax_color_of(&colors, &["source.rust", "string.quoted"]), Some([1.0, 0.0, 0.0, 1.0]));
+    assert_eq!(colors.syntax_color(ed_syntax::Style::NONE), colors.foreground);
+}

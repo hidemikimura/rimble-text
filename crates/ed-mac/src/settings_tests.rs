@@ -9,13 +9,14 @@ fn the_default_file_matches_the_default_values() {
         check_for_updates: false,
         color_scheme: String::new(),
         tab_bar_tab_width: 1.0,
+        syntax_max_file_mb: 1.0,
         ..Settings::default()
     };
     for (key, value) in &defaults {
         apply(&mut settings, key, value).unwrap();
     }
     assert_eq!(settings, Settings::default());
-    assert_eq!(defaults.len(), 9);
+    assert_eq!(defaults.len(), 10);
 }
 
 #[test]
@@ -61,4 +62,15 @@ fn color_scheme_takes_a_file_name() {
     let loaded = load(Some(r#"{ "color_scheme": "" }"#));
     assert_eq!(loaded.problems.len(), 1);
     assert_eq!(loaded.settings.color_scheme, crate::color_scheme::DEFAULT_SCHEME);
+}
+
+#[test]
+fn syntax_max_file_mb_accepts_zero_and_rejects_negative() {
+    let loaded = load(Some(r#"{"syntax_max_file_mb": 0}"#));
+    assert!(loaded.problems.is_empty());
+    assert_eq!(loaded.settings.syntax_max_bytes(), 0);
+    let loaded = load(Some(r#"{"syntax_max_file_mb": -1, "tab_size": 8}"#));
+    assert_eq!(loaded.problems.len(), 1);
+    assert_eq!(load(Some(r#"{"syntax_max_file_mb": 64}"#)).problems.len(), 1, "大きすぎる値は受け付けない");
+    assert_eq!(loaded.settings.syntax_max_bytes(), 2 * 1024 * 1024);
 }

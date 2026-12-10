@@ -113,6 +113,8 @@ pub struct View {
     pub word_occurrences: Option<Selections>,
     /// Markdown のプレビューを出している（エディタの代わりに WebView を出し、編集はしない）。
     pub preview: bool,
+    /// シンタックスハイライトの結果。
+    pub syntax: crate::syntax::SyntaxView,
 }
 
 pub struct Tab {
@@ -400,6 +402,7 @@ impl Workspace {
                 find: None,
                 word_occurrences: None,
                 preview: false,
+                syntax: crate::syntax::SyntaxView::default(),
             },
         }
     }

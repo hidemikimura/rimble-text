@@ -8,7 +8,7 @@ use std::ptr::{self, NonNull};
 use std::rc::Rc;
 
 use objc2_core_foundation::{
-    CFArray, CFAttributedString, CFDictionary, CFRange, CFRetained, CFString, CFType, CGPoint,
+    CFArray, CFAttributedString, CFDictionary, CFIndex, CFRange, CFRetained, CFString, CFType, CGPoint,
 };
 use objc2_core_graphics::CGGlyph;
 use objc2_core_text::{
@@ -55,6 +55,8 @@ pub struct ShapedGlyph {
     /// ベースライン左端からの位置（ポイント、x右・y上）。
     pub x: f64,
     pub y: f64,
+    /// このグリフになった文字の、行の文字列での UTF-8 バイト位置（色分けを引く）。
+    pub byte: usize,
 }
 
 pub struct LineLayout {
@@ -181,13 +183,14 @@ impl Shaper {
         // SAFETY: CTLineGetGlyphRuns の配列要素は CTRun である（CoreText の仕様）。
         let runs = unsafe { runs.cast_unchecked::<CTRun>() };
         let mut glyphs = Vec::new();
+        let bytes = utf16_byte_table(text);
         for run in runs.iter() {
-            self.collect_run(&run, &mut glyphs);
+            self.collect_run(&run, &bytes, &mut glyphs);
         }
         LineLayout { line, text: text.to_owned(), glyphs }
     }
 
-    fn collect_run(&mut self, run: &CTRun, out: &mut Vec<ShapedGlyph>) {
+    fn collect_run(&mut self, run: &CTRun, bytes: &[usize], out: &mut Vec<ShapedGlyph>) {
         // SAFETY: run は有効な CTRun。
         let count = usize::try_from(unsafe { run.glyph_count() }).unwrap_or(0);
         if count == 0 {
@@ -196,13 +199,22 @@ impl Shaper {
         let font = self.run_font(run);
         let mut ids: Vec<CGGlyph> = vec![0; count];
         let mut positions = vec![CGPoint::new(0.0, 0.0); count];
+        let mut indices: Vec<CFIndex> = vec![0; count];
         let all = CFRange { location: 0, length: 0 };
         // SAFETY: バッファは count 要素分確保済みで、range.length=0 は全体を意味する。
         unsafe {
             run.glyphs(all, NonNull::new_unchecked(ids.as_mut_ptr()));
             run.positions(all, NonNull::new_unchecked(positions.as_mut_ptr()));
+            run.string_indices(all, NonNull::new_unchecked(indices.as_mut_ptr()));
         }
-        out.extend(ids.iter().zip(&positions).map(|(&glyph, pos)| ShapedGlyph { font, glyph, x: pos.x, y: pos.y }));
+        let byte_of = |index: CFIndex| usize::try_from(index).ok().and_then(|i| bytes.get(i).copied()).unwrap_or(0);
+        out.extend(ids.iter().zip(&positions).zip(&indices).map(|((&glyph, pos), &index)| ShapedGlyph {
+            font,
+            glyph,
+            x: pos.x,
+            y: pos.y,
+            byte: byte_of(index),
+        }));
     }
 
     fn run_font(&mut self, run: &CTRun) -> FontId {
@@ -229,6 +241,16 @@ impl Shaper {
             .push(FontEntry { font: font.clone(), is_color: traits.contains(CTFontSymbolicTraits::TraitColorGlyphs) });
         FontId((self.fonts.len() - 1) as u32)
     }
+}
+
+/// UTF-16 の位置 → UTF-8 のバイト位置の表（サロゲートの後半は前半と同じ文字の位置）。
+fn utf16_byte_table(text: &str) -> Vec<usize> {
+    let mut table = Vec::with_capacity(text.len() + 1);
+    for (byte, c) in text.char_indices() {
+        table.extend(std::iter::repeat_n(byte, c.len_utf16()));
+    }
+    table.push(text.len());
+    table
 }
 
 /// 既定のタブ位置をなくし、`interval` ごとにタブを止める段落スタイル。

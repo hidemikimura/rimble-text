@@ -29,6 +29,7 @@ export default defineConfig({
 					label: '使い方',
 					items: [
 						{ label: '編集とタブ', slug: 'guide/editing' },
+						{ label: 'シンタックスハイライト', slug: 'guide/syntax-highlighting' },
 						{ label: '複数カーソル', slug: 'guide/multi-cursor' },
 						{ label: '検索と置換', slug: 'guide/find' },
 						{ label: 'コマンドパレット', slug: 'guide/command-palette' },
