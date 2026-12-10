@@ -3,7 +3,7 @@
 use crate::glyph_atlas::AtlasError;
 use crate::palette::{MAX_ROWS, PaletteLayout, PaletteState};
 use crate::scene::{Painter, TEXT_TOP};
-use crate::status_bar::{self, LOSSY_LABEL, STATUS_BAR_HEIGHT, StatusItem};
+use crate::status_bar::{self, LOSSY_LABEL, STATUS_BAR_HEIGHT, StatusItem, StatusSlot};
 use crate::tab_bar::{self, CLOSE_SIZE, NEW_TAB_WIDTH, TAB_BAR_HEIGHT, TAB_INSET_Y, TITLE_LEFT, TabSlot};
 use crate::workspace::{Tab, Workspace};
 
@@ -15,6 +15,8 @@ const NEW_TAB_MARK: &str = "+";
 const STATUS_LEFT: f64 = 12.0;
 /// タブ同士の隙間。
 const TAB_GAP: f64 = 1.0;
+/// 編集／プレビューの切り替えの、今の側を塗る矩形の内側の余白。
+const SWITCH_INSET: f64 = 3.0;
 
 /// 行番号の溝（不透明）。主カーソルの行は明るくする。
 pub fn gutter(p: &mut Painter<'_>, tab: &Tab) -> Result<(), AtlasError> {
@@ -87,13 +89,22 @@ pub fn status_bar(p: &mut Painter<'_>, tab: &Tab) -> Result<(), AtlasError> {
     p.rect(0.0, top, p.geometry.width, 1.0, p.colors.separator);
     let document = &tab.document;
     let text_top = top + (STATUS_BAR_HEIGHT - p.shaper.line_height) / 2.0;
-    let slots = status_bar::layout(document.lossy, document.path.is_some(), p.geometry.width);
-    // 左端: カーソル位置または選択している文字数。右の項目に重ならない幅で切る。
-    let label = status_bar::left_label(document, &tab.view.selections);
+    let slots = status_bar::slots(document, p.geometry.width);
+    let previewing = crate::preview::shows_preview(tab);
+    // 左端: カーソル位置または選択している文字数（プレビュー中はその旨）。右の項目に重ならない幅で切る。
+    let label = if previewing && !document.loading {
+        status_bar::PREVIEWING_LABEL.to_owned()
+    } else {
+        status_bar::left_label(document, &tab.view.selections)
+    };
     let layout = p.shaper.layout(&label);
     let room = slots.last().map_or(p.geometry.width, |s| s.x) - STATUS_LEFT;
     p.glyphs(&layout, STATUS_LEFT, text_top, p.colors.muted_text, room.max(0.0))?;
     for slot in slots {
+        if slot.item == StatusItem::Preview {
+            preview_switch(p, &slot, top, previewing)?;
+            continue;
+        }
         let (label, color) = match slot.item {
             StatusItem::Lossy => (LOSSY_LABEL.to_owned(), p.colors.warning),
             StatusItem::Encoding => (status_bar::encoding_label(document), p.colors.muted_text),
@@ -104,12 +115,41 @@ pub fn status_bar(p: &mut Painter<'_>, tab: &Tab) -> Result<(), AtlasError> {
                 let label = status_bar::copy_path_label(tab.view.path_copied_at, std::time::Instant::now());
                 (label.to_owned(), p.colors.muted_text)
             }
+            StatusItem::Preview => continue,
         };
-        let layout = p.shaper.layout(&label);
-        let width = layout.x_for_byte(label.len()).min(slot.width);
-        p.glyphs(&layout, slot.x + (slot.width - width) / 2.0, text_top, color, slot.width)?;
+        centered_label(p, &label, slot.x, slot.width, text_top, color)?;
     }
     Ok(())
+}
+
+/// 編集／プレビューの切り替え。今の側の半分を選択の色で塗り、文字を明るくする。
+fn preview_switch(p: &mut Painter<'_>, slot: &StatusSlot, top: f64, previewing: bool) -> Result<(), AtlasError> {
+    let half = status_bar::preview_half_width();
+    let text_top = top + (STATUS_BAR_HEIGHT - p.shaper.line_height) / 2.0;
+    let inset = SWITCH_INSET;
+    let active_x = if previewing { slot.x + half } else { slot.x };
+    p.rect(active_x + inset, top + inset, half - 2.0 * inset, STATUS_BAR_HEIGHT - 2.0 * inset, p.colors.selection);
+    let halves =
+        [(status_bar::EDIT_LABEL, slot.x, !previewing), (status_bar::PREVIEW_LABEL, slot.x + half, previewing)];
+    for (label, x, active) in halves {
+        let color = if active { p.colors.foreground } else { p.colors.muted_text };
+        centered_label(p, label, x, half, text_top, color)?;
+    }
+    Ok(())
+}
+
+/// `x` から幅 `width` の枠の中央に1行の文字列を置く。
+fn centered_label(
+    p: &mut Painter<'_>,
+    label: &str,
+    x: f64,
+    width: f64,
+    top: f64,
+    color: [f32; 4],
+) -> Result<(), AtlasError> {
+    let layout = p.shaper.layout(label);
+    let label_width = layout.x_for_byte(label.len()).min(width);
+    p.glyphs(&layout, x + (width - label_width) / 2.0, top, color, width)
 }
 
 /// 候補の文字の左右の余白と、名前とキーの間隔。

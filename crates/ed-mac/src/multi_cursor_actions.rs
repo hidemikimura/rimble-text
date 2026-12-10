@@ -65,7 +65,8 @@ impl EditorView {
             let target = state
                 .workspace
                 .tab_mut(tab)
-                .filter(|target| active && !target.document.loading && target.document.buffer.text().ptr_eq(text));
+                .filter(|target| active && !target.document.loading && target.document.buffer.text().ptr_eq(text))
+                .filter(|target| !crate::preview::shows_preview(target));
             let (Some(target), Some(found)) = (target, found) else {
                 // 使えない結果なら、待っていた ⌘D も捨てる（後の ⌘D で古い分が動かないように）。
                 state.occurrence.clear();

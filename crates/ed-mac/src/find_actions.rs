@@ -160,6 +160,9 @@ impl EditorView {
 
     /// 次・前・すべて選択。結果がまだなら、届いた時に行う。検索バーが閉じていれば開く。
     pub(crate) fn find_step(&self, action: FindAction) {
+        if crate::preview::shows_preview(self.ivars().state.borrow().workspace.active()) {
+            return;
+        }
         if !self.find_bar_visible() {
             self.show_find_bar(false);
         }

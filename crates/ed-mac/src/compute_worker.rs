@@ -1,4 +1,5 @@
-//! 計算用スレッド: JSON の整形・圧縮、検索、すべて置換（どれも O(n) なのでメインスレッドでは行わない）。
+//! 計算用スレッド: JSON の整形・圧縮、検索、すべて置換、Markdown のプレビューの HTML（どれも O(n) なので
+//! メインスレッドでは行わない。プレビューは参照するローカルの画像を読み、HTML を一時ファイルに書くところまで）。
 //!
 //! I/O スレッドとは分ける（大きな文書の検索中もセッションの書き出しや保存を待たせないため）。
 //! 最初に使う時に起こす。結果はメインキューへ `dispatch_async` で戻す。
@@ -16,7 +17,10 @@ use ed_json::{JsonError, Options};
 use ed_search::{Found, Matcher, Replaced};
 
 use crate::json_format::{self, Formatted};
+use crate::markdown;
 use crate::multi_cursor::overlaps_any;
+use crate::preview::Wanted;
+use crate::preview_file::PreviewFiles;
 use crate::signpost;
 use crate::workspace::TabId;
 
@@ -57,6 +61,8 @@ pub enum ComputeRequest {
         taken: Vec<Range<usize>>,
         request: OccurrenceRequest,
     },
+    /// Markdown のプレビューの HTML を作り、一時ファイルに書く。
+    Markdown(Wanted),
 }
 
 /// ⌘D の依頼の中身（応答でそのまま返す）。
@@ -95,6 +101,11 @@ pub enum ComputeResponse {
         found: Option<Range<usize>>,
         request: OccurrenceRequest,
     },
+    /// `wanted` は HTML にしたもの（今出したいものと違えば捨てる）。結果は HTML の一時ファイル。
+    Markdown {
+        wanted: Wanted,
+        file: std::io::Result<std::path::PathBuf>,
+    },
 }
 
 pub struct ComputeWorker {
@@ -108,8 +119,9 @@ impl ComputeWorker {
         thread::Builder::new()
             .name("io.rimble-text.compute".into())
             .spawn(move || {
+                let mut preview_files = PreviewFiles::in_temp_dir();
                 for request in receiver {
-                    if let Some(response) = handle(request) {
+                    if let Some(response) = handle(request, &mut preview_files) {
                         DispatchQueue::main().exec_async(move || deliver(response));
                     }
                 }
@@ -125,7 +137,7 @@ impl ComputeWorker {
 }
 
 /// 止められた検索・置換は何も返さない。
-fn handle(request: ComputeRequest) -> Option<ComputeResponse> {
+fn handle(request: ComputeRequest, preview_files: &mut PreviewFiles) -> Option<ComputeResponse> {
     match request {
         ComputeRequest::Json { tab, text, ranges, options, base } => {
             let _span = signpost::interval(c"format json");
@@ -146,6 +158,15 @@ fn handle(request: ComputeRequest) -> Option<ComputeResponse> {
             let _span = signpost::interval(c"next occurrence");
             let found = next_occurrence(&text, &matcher, after, &taken);
             Some(ComputeResponse::Occurrence { tab, text, found, request })
+        }
+        ComputeRequest::Markdown(wanted) => {
+            let _span = signpost::interval(c"markdown preview");
+            let source = wanted.text.slice_to_string(0..wanted.text.len());
+            let html = markdown::to_html(&source, &wanted.style, wanted.base_dir.as_deref());
+            #[cfg(debug_assertions)]
+            crate::frame_dump::dump_preview_html(&html);
+            let file = preview_files.write(&html);
+            Some(ComputeResponse::Markdown { wanted, file })
         }
     }
 }

@@ -1,7 +1,7 @@
 //! 下端のステータスバーの項目と配置・当たり判定（座標はビュー座標、y 下向き）。
 //!
 //! 左端にカーソル位置か選択している文字数（クリックできない）。項目は右から 改行コード・文字コード・
-//! （ファイルのタブだけ）パスをコピー・（損失ありの時だけ）警告。幅は固定にして、文字列の計測なしで当たり判定できるようにする。
+//! （ファイルのタブだけ）パスをコピー・（Markdown のファイルだけ）編集／プレビューの切り替え・（損失ありの時だけ）警告。幅は固定にして、文字列の計測なしで当たり判定できるようにする。
 
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,12 @@ const LINE_ENDING_WIDTH: f64 = 64.0;
 const ENCODING_WIDTH: f64 = 168.0;
 const LOSSY_WIDTH: f64 = 84.0;
 const COPY_PATH_WIDTH: f64 = 120.0;
+const PREVIEW_WIDTH: f64 = 184.0;
+/// 編集／プレビューの切り替えの左右の文言。
+pub const EDIT_LABEL: &str = "編集";
+pub const PREVIEW_LABEL: &str = "プレビュー";
+/// プレビュー中のステータスバー左端の文言。
+pub const PREVIEWING_LABEL: &str = "Markdown プレビュー（読み取り専用）";
 /// パスをコピーするボタンの文言と、押した直後の文言。
 pub const COPY_PATH_LABEL: &str = "パスをコピー";
 pub const COPIED_LABEL: &str = "コピーしました";
@@ -33,6 +39,8 @@ pub enum StatusItem {
     LineEnding,
     /// タブのファイルの絶対パスをクリップボードへコピーする。
     CopyPath,
+    /// Markdown のファイルの、編集（左半分）とプレビュー（右半分）の切り替え。
+    Preview,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,11 +55,20 @@ pub fn top(view_height: f64) -> f64 {
     (view_height - STATUS_BAR_HEIGHT).max(0.0)
 }
 
-/// 右詰めの項目の位置。パスのコピーはパスがある（無題でない）時だけ。
-pub fn layout(lossy: bool, has_path: bool, bar_width: f64) -> Vec<StatusSlot> {
+/// 文書の右詰めの項目の位置。
+pub fn slots(document: &Document, bar_width: f64) -> Vec<StatusSlot> {
+    let path = document.path.as_deref();
+    layout(document.lossy, path.is_some(), crate::markdown::is_markdown(path), bar_width)
+}
+
+/// 右詰めの項目の位置。パスのコピーはパスがある（無題でない）時、切り替えは Markdown のファイルの時だけ。
+pub fn layout(lossy: bool, has_path: bool, markdown: bool, bar_width: f64) -> Vec<StatusSlot> {
     let mut items = vec![(StatusItem::LineEnding, LINE_ENDING_WIDTH), (StatusItem::Encoding, ENCODING_WIDTH)];
     if has_path {
         items.push((StatusItem::CopyPath, COPY_PATH_WIDTH));
+    }
+    if markdown {
+        items.push((StatusItem::Preview, PREVIEW_WIDTH));
     }
     if lossy {
         items.push((StatusItem::Lossy, LOSSY_WIDTH));
@@ -71,6 +88,16 @@ pub fn hit_test(slots: &[StatusSlot], view_height: f64, x: f64, y: f64) -> Optio
         return None;
     }
     slots.iter().find(|s| (s.x..s.x + s.width).contains(&x)).map(|s| s.item)
+}
+
+/// 切り替えの項目（左端 `slot_x`）の `x` を押したのが右半分（プレビュー）か。
+pub fn is_preview_half(slot_x: f64, x: f64) -> bool {
+    x >= slot_x + PREVIEW_WIDTH / 2.0
+}
+
+/// 切り替えの項目の左右の半分の幅。
+pub fn preview_half_width() -> f64 {
+    PREVIEW_WIDTH / 2.0
 }
 
 /// パスのコピーボタンの文言。`copied_at`（押した時刻）から `COPIED_FEEDBACK` の間は「コピーしました」。
@@ -169,7 +196,7 @@ mod tests {
 
     #[test]
     fn items_are_right_aligned_and_hit_only_inside_the_bar() {
-        let slots = layout(true, true, 1000.0);
+        let slots = layout(true, true, false, 1000.0);
         let items: Vec<StatusItem> = slots.iter().map(|s| s.item).collect();
         assert_eq!(items, [StatusItem::LineEnding, StatusItem::Encoding, StatusItem::CopyPath, StatusItem::Lossy]);
         assert_eq!(slots[2].x + slots[2].width, slots[1].x, "the copy button sits just left of the encoding");
@@ -178,9 +205,23 @@ mod tests {
         assert_eq!(hit_test(&slots, 600.0, slots[1].x + 1.0, y), Some(StatusItem::Encoding));
         assert_eq!(hit_test(&slots, 600.0, slots[1].x + 1.0, 300.0), None);
         assert_eq!(hit_test(&slots, 600.0, 10.0, y), None);
-        assert_eq!(layout(false, true, 1000.0).len(), 3);
-        let untitled: Vec<StatusItem> = layout(false, false, 1000.0).iter().map(|s| s.item).collect();
+        assert_eq!(layout(false, true, false, 1000.0).len(), 3);
+        let untitled: Vec<StatusItem> = layout(false, false, false, 1000.0).iter().map(|s| s.item).collect();
         assert_eq!(untitled, [StatusItem::LineEnding, StatusItem::Encoding], "no path, no copy button");
+    }
+
+    #[test]
+    fn markdown_files_get_the_edit_and_preview_switch() {
+        let slots = layout(false, true, true, 1000.0);
+        let items: Vec<StatusItem> = slots.iter().map(|s| s.item).collect();
+        let expected = [StatusItem::LineEnding, StatusItem::Encoding, StatusItem::CopyPath, StatusItem::Preview];
+        assert_eq!(items, expected);
+        let switch = slots[3];
+        assert_eq!(switch.x + switch.width, slots[2].x, "the switch sits just left of the copy button");
+        let y = 600.0 - STATUS_BAR_HEIGHT / 2.0;
+        assert_eq!(hit_test(&slots, 600.0, switch.x + 1.0, y), Some(StatusItem::Preview));
+        assert!(!is_preview_half(switch.x, switch.x + 1.0), "the left half is the editor");
+        assert!(is_preview_half(switch.x, switch.x + switch.width - 1.0), "the right half is the preview");
     }
 
     #[test]

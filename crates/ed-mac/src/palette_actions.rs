@@ -37,6 +37,8 @@ impl EditorView {
         let (items, entries) = collect_menu_items(&app, &|item: &NSMenuItem| self.palette_can_run(item));
         *self.ivars().palette_items.borrow_mut() = items;
         self.ivars().state.borrow_mut().palette = Some(PaletteState::new(entries));
+        // プレビューの WebView を隠す（パレットの一覧は Metal で描くので、WebView の下になる）。
+        self.sync_preview();
         let field = self.palette_field();
         field.setStringValue(&NSString::new());
         self.place_palette();
@@ -69,6 +71,7 @@ impl EditorView {
         if focus_editor && let Some(window) = self.window() {
             window.makeFirstResponder(Some(self));
         }
+        self.sync_preview();
         self.request_redraw();
     }
 

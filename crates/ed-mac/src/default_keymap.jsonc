@@ -51,6 +51,9 @@
 	{ "keys": ["super+shift+p"], "command": "showCommandPalette:" },
 	{ "keys": ["super+alt+j"], "command": "formatJson:" },
 
+	// 表示
+	{ "keys": ["super+shift+v"], "command": "toggleMarkdownPreview:" },
+
 	// ウインドウ
 	{ "keys": ["super+m"], "command": "performMiniaturize:" },
 	{ "keys": ["super+shift+]"], "command": "selectNextTab:" },

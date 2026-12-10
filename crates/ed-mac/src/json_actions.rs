@@ -37,6 +37,7 @@ impl EditorView {
             ComputeResponse::Occurrence { tab, text, found, request } => {
                 self.finish_occurrence(tab, &text, found, request);
             }
+            ComputeResponse::Markdown { wanted, file } => self.finish_preview(&wanted, file),
         }
     }
 

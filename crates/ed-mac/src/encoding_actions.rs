@@ -107,21 +107,28 @@ impl EditorView {
         let (item, slot_x) = {
             let state = self.ivars().state.borrow();
             let document = &state.workspace.active().document;
-            let slots = status_bar::layout(document.lossy, document.path.is_some(), size.width);
+            let slots = status_bar::slots(document, size.width);
             let Some(item) = status_bar::hit_test(&slots, size.height, point.x, point.y) else {
                 return point.y >= status_bar::top(size.height);
             };
             (item, slots.iter().find(|s| s.item == item).map_or(point.x, |s| s.x))
         };
-        if item == StatusItem::CopyPath {
-            self.copy_active_path();
-            return true;
+        match item {
+            StatusItem::CopyPath => {
+                self.copy_active_path();
+                return true;
+            }
+            StatusItem::Preview => {
+                self.set_markdown_preview(status_bar::is_preview_half(slot_x, point.x));
+                return true;
+            }
+            _ => {}
         }
         self.cancel_composition();
         let menu = match item {
             StatusItem::Lossy | StatusItem::Encoding => menu::encoding_actions_menu(self.mtm()),
             StatusItem::LineEnding => menu::line_ending_menu(self.mtm()),
-            StatusItem::CopyPath => return true,
+            StatusItem::CopyPath | StatusItem::Preview => return true,
         };
         let location = NSPoint::new(slot_x, status_bar::top(size.height));
         menu.popUpMenuPositioningItem_atLocation_inView(None, location, Some(self));
@@ -148,6 +155,9 @@ impl EditorView {
     /// 文字コード・改行コードのメニュー項目に、今のタブの状態のチェックを付け、使えない時は無効にする。
     /// それ以外の項目は常に有効。
     pub(crate) fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
+        if let Some(enabled) = self.validate_preview_item(item) {
+            return enabled;
+        }
         let Ok(state) = self.ivars().state.try_borrow() else { return true };
         let document = &state.workspace.active().document;
         let tag = usize::try_from(item.tag()).ok();

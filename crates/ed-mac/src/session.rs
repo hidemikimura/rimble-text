@@ -43,6 +43,7 @@ fn tab_record(tab: &Tab) -> TabRecord {
         primary: view.selections.primary_index(),
         scroll_x: view.viewport.scroll_x,
         scroll_y: view.viewport.scroll_y,
+        preview: view.preview,
     }
 }
 

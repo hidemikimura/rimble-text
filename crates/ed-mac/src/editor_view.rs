@@ -42,6 +42,8 @@ pub struct EditorIvars {
     pub(crate) compute: OnceCell<ComputeWorker>,
     /// 検索バー（最初に開く時に作る）。
     pub(crate) find_bar: OnceCell<FindBar>,
+    /// Markdown のプレビューの WebView（最初にプレビューの HTML が届いた時に作る）。
+    pub(crate) preview_view: OnceCell<crate::preview_view::PreviewView>,
     /// コマンドパレットの入力欄（最初に開く時に作る）と、開いている間の候補のメニュー項目。
     pub(crate) palette_field: OnceCell<Retained<objc2_app_kit::NSTextField>>,
     pub(crate) palette_items: RefCell<Vec<Retained<NSMenuItem>>>,
@@ -129,6 +131,7 @@ define_class!(
             self.ivars().state.borrow_mut().set_view_size(size);
             self.place_find_bar();
             self.place_palette();
+            self.place_preview();
             self.request_redraw();
         }
 
@@ -339,6 +342,11 @@ define_class!(
             self.show_command_palette();
         }
 
+        #[unsafe(method(toggleMarkdownPreview:))]
+        fn toggle_markdown_preview_action(&self, _sender: Option<&AnyObject>) {
+            self.toggle_markdown_preview();
+        }
+
         #[unsafe(method(formatJson:))]
         fn format_json_action(&self, _sender: Option<&AnyObject>) {
             self.format_json(ed_json::Style::Pretty);
@@ -531,6 +539,7 @@ impl EditorView {
             io: OnceCell::new(),
             compute: OnceCell::new(),
             find_bar: OnceCell::new(),
+            preview_view: OnceCell::new(),
             palette_field: OnceCell::new(),
             palette_items: RefCell::new(Vec::new()),
             drag: Cell::new(None),
@@ -606,6 +615,7 @@ impl EditorView {
         }
         self.restore_active_if_pending();
         self.refresh_search();
+        self.sync_preview();
         self.sync_window_title();
         self.request_redraw();
         self.schedule_persistence();

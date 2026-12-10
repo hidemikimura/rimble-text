@@ -35,6 +35,9 @@ pub struct TabRecord {
     pub primary: usize,
     pub scroll_x: f64,
     pub scroll_y: f64,
+    /// Markdown のプレビューを出している（古い session.json にはないので既定は false）。
+    #[serde(default)]
+    pub preview: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -148,6 +151,7 @@ mod tests {
                 primary: 0,
                 scroll_x: 0.0,
                 scroll_y: 10.0,
+                preview: true,
             }],
         };
         write_session(&path, &data).unwrap();

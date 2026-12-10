@@ -21,6 +21,15 @@ pub const DEBUG_TYPE_ENV: &str = "RIMBLE_DEBUG_TYPE";
 pub const DEBUG_QUIT_AFTER_ENV: &str = "RIMBLE_DEBUG_QUIT_AFTER_SECS";
 pub const DEBUG_ACTIONS_ENV: &str = "RIMBLE_DEBUG_ACTIONS";
 pub const DEBUG_SAVE_AFTER_ENV: &str = "RIMBLE_DEBUG_SAVE_AFTER_SECS";
+pub const DUMP_PREVIEW_ENV: &str = "RIMBLE_DUMP_PREVIEW";
+
+/// `RIMBLE_DUMP_PREVIEW=/path/x` で、作った Markdown のプレビューの HTML を `x.html` に上書きする（計算用スレッドから）。
+pub fn dump_preview_html(html: &str) {
+    let Some(path) = std::env::var_os(DUMP_PREVIEW_ENV).map(PathBuf::from) else { return };
+    if let Err(error) = fs::write(path.with_extension("html"), html) {
+        eprintln!("[debug] could not write the preview HTML: {error}");
+    }
+}
 
 const BMP_HEADER_SIZE: u32 = 14 + 40;
 const BYTES_PER_PIXEL: usize = 4;

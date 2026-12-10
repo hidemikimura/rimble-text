@@ -111,6 +111,8 @@ pub struct View {
     pub find: Option<crate::find::FindResults>,
     /// 直前の ⌘D で単語に広げた（単語単位で探した）結果の選択。今の選択と同じ間は ⌘D も単語単位で探す。
     pub word_occurrences: Option<Selections>,
+    /// Markdown のプレビューを出している（エディタの代わりに WebView を出し、編集はしない）。
+    pub preview: bool,
 }
 
 pub struct Tab {
@@ -343,6 +345,7 @@ impl Workspace {
         tab.view.selections = Selections::from_vec(selections, record.primary);
         tab.view.viewport.scroll_x = record.scroll_x.max(0.0);
         tab.view.viewport.scroll_y = record.scroll_y.max(0.0);
+        tab.view.preview = record.preview && crate::markdown::is_markdown(record.buffer.path.as_deref());
         tab
     }
 
@@ -396,6 +399,7 @@ impl Workspace {
                 path_copied_at: None,
                 find: None,
                 word_occurrences: None,
+                preview: false,
             },
         }
     }
@@ -433,6 +437,7 @@ mod tests {
             primary: 0,
             scroll_x: 0.0,
             scroll_y: 1e9,
+            preview: false,
         }
     }
 

@@ -60,6 +60,8 @@ pub struct EditorState {
     pub full_screen: bool,
     /// 直前の編集コマンドを断った（インデントする行が多すぎる）。ビューが警告音を鳴らす。
     refused: bool,
+    /// Markdown のプレビューの WebView に出しているもの。
+    pub preview: crate::preview::PreviewSync,
 }
 
 impl EditorState {
@@ -94,7 +96,17 @@ impl EditorState {
             settings: Settings::default(),
             indent: Settings::default().indent_unit(),
             refused: false,
+            preview: Default::default(),
         }
+    }
+
+    /// プレビューについて次にすること。パレットを開いている間は隠す（パレットの一覧は WebView の下に描くため）。
+    pub fn preview_step(&mut self) -> crate::preview::PreviewStep {
+        let tabs = self.workspace.tabs();
+        self.preview.forget_closed(|id| tabs.iter().any(|tab| tab.id == id));
+        let style = crate::markdown::PreviewStyle::from_colors(&self.colors);
+        let wanted = self.palette.is_none().then(|| crate::preview::wanted(self.workspace.active(), &style)).flatten();
+        self.preview.step(wanted)
     }
 
     pub fn line_height(&self) -> f64 {
@@ -240,10 +252,10 @@ impl EditorState {
         !self.shaper.missing_face
     }
 
-    /// 選択などを操作できるアクティブタブ（読み込み中は `None`）。
+    /// 選択などを操作できるアクティブタブ（読み込み中と Markdown のプレビュー中は `None`）。
     pub fn editable_tab(&mut self) -> Option<&mut Tab> {
         let tab = self.workspace.active_mut();
-        (!tab.document.loading).then_some(tab)
+        (!tab.document.loading && !crate::preview::shows_preview(tab)).then_some(tab)
     }
 
     /// 書き換えられるアクティブタブ（読み込み中と、既定の設定などの読み取り専用のファイルは `None`）。
@@ -260,7 +272,7 @@ impl EditorState {
     ) -> Option<R> {
         let Self { workspace, shaper, .. } = self;
         let tab = workspace.active_mut();
-        if tab.document.loading {
+        if tab.document.loading || crate::preview::shows_preview(tab) {
             return None;
         }
         tab.document.buffer.break_undo_group();

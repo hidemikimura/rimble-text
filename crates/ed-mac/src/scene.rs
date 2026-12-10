@@ -142,8 +142,12 @@ pub fn build(
     palette: Option<&PaletteState>,
 ) -> Result<f64, AtlasError> {
     let tab = workspace.active();
-    let content_width = text_area(painter, tab)?;
-    scene_chrome::gutter(painter, tab)?;
+    // Markdown のプレビュー中は WebView が上に重なるので、テキストと行番号を描かない（背景だけ）。
+    let previewing = crate::preview::shows_preview(tab);
+    let content_width = if previewing { 0.0 } else { text_area(painter, tab)? };
+    if !previewing {
+        scene_chrome::gutter(painter, tab)?;
+    }
     scene_chrome::tab_bar(painter, workspace)?;
     scene_chrome::panel(painter);
     scene_chrome::status_bar(painter, tab)?;
