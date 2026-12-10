@@ -22,6 +22,7 @@ Rust製の macOS 用テキストエディタ（Sublime Text 風）。設計は [
 - **v0.4.0 公開（2026-12-11）** — Markdown のプレビューの切り替えとファイルのドロップ。0.3.0 からの自動更新を利用者が確認した。
 - **タブの固定幅と横スクロール（2026-12-11）** — タブは設定 `tab_bar_tab_width`（既定 180pt）の同じ幅で並べ、収まらない分はタブバーの上のスクロールで横に送る。選んだタブは見えるまで自動で送り、ドラッグ中に端へ持っていくと送り続ける。手動確認（m1 の 40〜47・44a・44b）は利用者が確認済み。設計との差と既知の制限は DESIGN.md 11章「タブの固定幅と横スクロール」。
 - **タブの一覧（2026-12-11）** — ⌘P（`showTabList:`、ウインドウ › タブの一覧…、コマンドパレットからも）でコマンドパレットと同じ形の一覧に開いているタブを並べ、名前で絞り込んで選んだタブへ移る。手動確認で見つかった、パレットの行のクリック・プレビュー中のキー・⌘P と ⇧⌘P の取り違えも直した。手動確認（m1 の 48〜55・54a）は利用者が確認済み。設計との差と既知の制限は DESIGN.md 11章「タブの一覧」。
+- **v0.5.0 公開（2026-12-11）** — タブの固定幅と横スクロール、タブの一覧（⌘P）、パレットの行のクリック・プレビュー中のメニューのキーの修正。0.4.0 からの自動更新はまだ利用者の確認待ち。
 - 次: 未定（UI 用フォントの分離など）。
 - 手動確認手順: 編集とタブ [docs/manual-test-m1.md](docs/manual-test-m1.md)、日本語入力 [docs/manual-test-ime.md](docs/manual-test-ime.md)、未保存復元 [docs/manual-test-m2.md](docs/manual-test-m2.md)、文字コード [docs/manual-test-m3.md](docs/manual-test-m3.md)、大容量 [docs/manual-test-m4.md](docs/manual-test-m4.md)、JSON と検索 [docs/manual-test-m5.md](docs/manual-test-m5.md)、仕上げ [docs/manual-test-m6.md](docs/manual-test-m6.md)、配色 [docs/manual-test-colors.md](docs/manual-test-colors.md)、Markdown のプレビュー [docs/manual-test-markdown.md](docs/manual-test-markdown.md)
 
