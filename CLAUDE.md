@@ -18,7 +18,7 @@ Rust製の macOS 用テキストエディタ（Sublime Text 風）。設計は [
 - **選択した行のインデント（2026-12-05）** — 範囲選択中の Tab で選んだ行のインデントを増やし、Shift+Tab（`unindent:`）で減らす。キーはキーバインドで変えられる（`indent:` もある）。設計との差と既知の制限は DESIGN.md 11章「選択した行のインデント」。
 - **v0.3.0 公開（2026-12-05）** — 選択した行のインデント（Tab / Shift+Tab）。0.2.1 からの自動更新を利用者が確認した。
 - **Markdown のプレビュー（2026-12-11）** — `.md`・`.markdown` のタブで、ステータスバーの「編集｜プレビュー」・⌘⇧V（`toggleMarkdownPreview:`）・表示メニューでエディタと WKWebView のプレビューを切り替える。pulldown-cmark（GFM の表・チェックボックスなど）、ローカル画像は data: で埋め込み、JavaScript・外部の画像は使わない。設計との差と既知の制限は DESIGN.md 11章「Markdown のプレビュー」。
-- **ファイルのドロップ（2026-12-11）** — Finder などからウィンドウに落としたファイルを新しいタブで開く（⌘O と同じ経路）。設計との差と既知の制限は DESIGN.md 11章「ファイルのドロップ」。
+- **ファイルのドロップ（2026-12-11）** — Finder などからウィンドウに落としたファイルを新しいタブで開く（⌘O と同じ経路）。Markdown のプレビュー中のテキスト領域でも受ける。設計との差と既知の制限は DESIGN.md 11章「ファイルのドロップ」。
 - **v0.4.0 公開（2026-12-11）** — Markdown のプレビューの切り替えとファイルのドロップ。0.3.0 からの自動更新を利用者が確認した。
 - 次: 未定（UI 用フォントの分離など）。
 - 手動確認手順: 編集とタブ [docs/manual-test-m1.md](docs/manual-test-m1.md)、日本語入力 [docs/manual-test-ime.md](docs/manual-test-ime.md)、未保存復元 [docs/manual-test-m2.md](docs/manual-test-m2.md)、文字コード [docs/manual-test-m3.md](docs/manual-test-m3.md)、大容量 [docs/manual-test-m4.md](docs/manual-test-m4.md)、JSON と検索 [docs/manual-test-m5.md](docs/manual-test-m5.md)、仕上げ [docs/manual-test-m6.md](docs/manual-test-m6.md)、配色 [docs/manual-test-colors.md](docs/manual-test-colors.md)、Markdown のプレビュー [docs/manual-test-markdown.md](docs/manual-test-markdown.md)
@@ -109,7 +109,7 @@ ed-mac の主なファイル:
 - マルチカーソル: `multi_cursor.rs`（⌘D の条件と追加・スキップ、`OccurrenceQueue`、⌃⇧↑↓、⌘⇧L、矩形選択、`word_range`。テストあり）、`multi_cursor_actions.rs`（選択メニューのアクション、⌘D の結果の受け取り、⌥ドラッグ）
 - 設定とキーバインド: `settings.rs`（`Settings`・JSONC の読み取り `parse_jsonc`。既定は `default_settings.jsonc` を埋め込み）、`keymap.rs`（`Stroke`・`Keymap::lookup`/`menu_key`。既定は `default_keymap.jsonc`）、`config_files.rs`（置き場所・読み取り専用の判定・保存で読み直すファイル）、`config_io.rs`（I/O スレッドで既定のファイルを書き出す・読む）、`config_actions.rs`（反映・⌘, で開く）、`key_bindings.rs`（続けて押すキーとメニューにない割り当ての実行）。読み取り専用のタブは `EditorState::writable_tab` が `None` を返す（編集の経路はすべてこれを通す）
 - 配色: `color.rs`（色の書き方の読み取り `parse_color`。テストは `color_tests.rs`）、`color_names.rs`（CSS の色名）、`color_scheme.rs`（`Colors`・組み込みと利用者のファイルの重ね合わせ `load`・画面の部品の色。組み込みは同じ場所の `Rimble Dark.sublime-color-scheme`／`Rimble Light.sublime-color-scheme` を埋め込み。テストは `color_scheme_tests.rs`）。色は `EditorState::colors` にあり、`Painter::colors` で描画へ渡す
-- Markdown のプレビュー: `markdown.rs`（対象の判定・HTML と CSS・CSP。テストあり）、`markdown_refs.rs`（ローカル画像を data: の URL に・相対パスのリンクを file URL に。テストあり）、`preview_file.rs`（HTML の一時ファイル。テストあり）、`preview.rs`（何を出しているか `PreviewSync`・リンクの扱い。テストあり）、`preview_view.rs`（WKWebView とナビゲーションのデリゲート）、`preview_actions.rs`（切り替え・出し入れ・配置）。プレビュー中は `EditorState::editable_tab` が `None`
+- Markdown のプレビュー: `markdown.rs`（対象の判定・HTML と CSS・CSP。テストあり）、`markdown_refs.rs`（ローカル画像を data: の URL に・相対パスのリンクを file URL に。テストあり）、`preview_file.rs`（HTML の一時ファイル。テストあり）、`preview.rs`（何を出しているか `PreviewSync`・リンクの扱い。テストあり）、`preview_view.rs`（WKWebView のサブクラス `PreviewWebView`（ファイルのドロップを受けて新しいタブで開く）とナビゲーションのデリゲート）、`preview_actions.rs`（切り替え・出し入れ・配置）。プレビュー中は `EditorState::editable_tab` が `None`
 - 自動更新: `update_check.rs`（Info.plist からの設定、署名の確認と版の比較、展開、入れ替えスクリプト。テストあり）、`update_net.rs`（NSURLSession）、`update_actions.rs`（アップデートを確認…、起動10秒後の確認）
 - I/O: `io_worker.rs`（I/O 専用スレッド。起動時にセッションを読むため `run()` の最初で起こし、結果はメインキューへ戻す）、`persistence.rs`（セッション書き出しの予約・flush・起動時の復元・通知・クローン容量の上限）、`dialogs.rs`、`pasteboard.rs`
 

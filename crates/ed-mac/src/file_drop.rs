@@ -16,7 +16,11 @@ pub(crate) fn register(view: &NSView) {
 
 /// ドラッグ中の内容にファイルがあれば受け、なければ受けない。受ける時の操作はドラッグ元が許すものから選ぶ
 /// （Finder で ⌘ を押しながらドラッグすると Copy は許されない）。
+/// このアプリの中から始まったドラッグ（Markdown のプレビューのリンクなど）は受けない。
 pub(crate) fn operation(sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+    if sender.draggingSource().is_some() {
+        return NSDragOperation::None;
+    }
     let pasteboard = sender.draggingPasteboard();
     if !has_files(&pasteboard) {
         return NSDragOperation::None;

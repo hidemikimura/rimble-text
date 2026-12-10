@@ -12,7 +12,7 @@ use block2::DynBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSColor, NSWorkspace};
+use objc2_app_kit::{NSColor, NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSWorkspace};
 use objc2_foundation::{NSError, NSRect, NSString, NSURL};
 use objc2_web_kit::{
     WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationType, WKWebView,
@@ -20,7 +20,59 @@ use objc2_web_kit::{
 };
 
 use crate::editor_actions::with_view;
+use crate::file_drop;
 use crate::preview::{self, LinkAction};
+
+define_class!(
+    // SAFETY:
+    // - WKWebView のサブクラス化に特別な要件はない（ドロップの受け方だけを変える）。
+    // - PreviewWebView は Drop を実装しない。
+    #[unsafe(super(WKWebView, objc2_app_kit::NSView, objc2_app_kit::NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    pub struct PreviewWebView;
+
+    // SAFETY: NSObjectProtocol に安全性の要件はない。
+    unsafe impl NSObjectProtocol for PreviewWebView {}
+
+    /// ファイルのドロップは WebView に任せず、エディタと同じく新しいタブで開く（`file_drop.rs`）。
+    /// WebKit はドロップ先の登録を自分でし直すので、`unregisterDraggedTypes` だけでは下のエディタビューへ渡らない。
+    // SAFETY: 各メソッドのシグネチャは NSDraggingDestination の定義と一致する。
+    unsafe impl NSDraggingDestination for PreviewWebView {
+        #[unsafe(method(draggingEntered:))]
+        fn dragging_entered(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            file_drop::operation(sender)
+        }
+
+        #[unsafe(method(draggingUpdated:))]
+        fn dragging_updated(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            file_drop::operation(sender)
+        }
+
+        #[unsafe(method(draggingExited:))]
+        fn dragging_exited(&self, _sender: Option<&ProtocolObject<dyn NSDraggingInfo>>) {}
+
+        #[unsafe(method(prepareForDragOperation:))]
+        fn prepare_for_drag_operation(&self, _sender: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+            true
+        }
+
+        #[unsafe(method(performDragOperation:))]
+        fn perform_drag_operation(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+            let paths = file_drop::dropped_paths(sender);
+            let accepted = !paths.is_empty();
+            if accepted {
+                with_view(|view| view.open_paths(paths));
+            }
+            accepted
+        }
+
+        #[unsafe(method(concludeDragOperation:))]
+        fn conclude_drag_operation(&self, _sender: Option<&ProtocolObject<dyn NSDraggingInfo>>) {}
+
+        #[unsafe(method(draggingEnded:))]
+        fn dragging_ended(&self, _sender: &ProtocolObject<dyn NSDraggingInfo>) {}
+    }
+);
 
 #[derive(Default)]
 pub struct DelegateIvars {
@@ -123,7 +175,7 @@ impl PreviewDelegate {
 }
 
 pub struct PreviewView {
-    pub web: Retained<WKWebView>,
+    pub web: Retained<PreviewWebView>,
     /// WKWebView はデリゲートを弱く持つので、ここで保つ。
     delegate: Retained<PreviewDelegate>,
 }
@@ -139,13 +191,13 @@ impl PreviewView {
             configuration
         };
         // SAFETY: WKWebView の指定イニシャライザ。設定は上で作った有効なもの。
-        let web = unsafe { WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &configuration) };
+        let web: Retained<PreviewWebView> =
+            unsafe { msg_send![PreviewWebView::alloc(mtm), initWithFrame: frame, configuration: &*configuration] };
         let delegate = PreviewDelegate::new(mtm);
         // SAFETY: デリゲートは `self.delegate` が WebView と同じ間だけ保つ。
         unsafe { web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
         web.setHidden(true);
-        // ドロップは WebView で受けず、下のエディタビューに渡して新しいタブで開く（`file_drop.rs`）。
-        web.unregisterDraggedTypes();
+        file_drop::register(&web);
         Self { web, delegate }
     }
 
