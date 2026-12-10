@@ -17,6 +17,7 @@ const FONT_SIZE_RANGE: (f64, f64) = (6.0, 72.0);
 const TAB_SIZE_RANGE: (u64, u64) = (1, 16);
 const JSON_SPACES_RANGE: (u64, u64) = (1, 8);
 const FLUSH_SECONDS_RANGE: (f64, f64) = (1.0, 3600.0);
+const TAB_BAR_TAB_WIDTH_RANGE: (f64, f64) = (60.0, 600.0);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -30,6 +31,8 @@ pub struct Settings {
     pub check_for_updates: bool,
     /// 配色のファイル名（`color_scheme::file_name` で整えたもの）。
     pub color_scheme: String,
+    /// タブバーのタブ1つの幅（ポイント）。収まらない分はタブバーを横にスクロールして見る。
+    pub tab_bar_tab_width: f64,
 }
 
 impl Default for Settings {
@@ -44,6 +47,7 @@ impl Default for Settings {
             session_flush_seconds: 30.0,
             check_for_updates: true,
             color_scheme: crate::color_scheme::DEFAULT_SCHEME.to_owned(),
+            tab_bar_tab_width: crate::tab_bar::DEFAULT_TAB_WIDTH,
         }
     }
 }
@@ -100,6 +104,10 @@ fn apply(settings: &mut Settings, key: &str, value: &Value) -> Result<(), String
         "session_flush_seconds" => {
             settings.session_flush_seconds =
                 number_in(value, FLUSH_SECONDS_RANGE).ok_or_else(|| wrong("1〜3600 の数"))?;
+        }
+        "tab_bar_tab_width" => {
+            settings.tab_bar_tab_width =
+                number_in(value, TAB_BAR_TAB_WIDTH_RANGE).ok_or_else(|| wrong("60〜600 の数"))?.round();
         }
         "check_for_updates" => settings.check_for_updates = value.as_bool().ok_or_else(|| wrong("true か false"))?,
         "color_scheme" => {

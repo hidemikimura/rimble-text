@@ -1,6 +1,8 @@
 //! マウス操作: テキストのクリック・ドラッグ選択、タブバーのクリック・並べ替え・ウィンドウ移動。
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+use dispatch2::{DispatchQueue, DispatchTime};
 
 use std::ops::Range;
 
@@ -9,15 +11,19 @@ use objc2::DefinedClass;
 use objc2_app_kit::{NSEvent, NSEventModifierFlags};
 use objc2_foundation::NSPoint;
 
+use crate::editor_actions::with_view;
 use crate::editor_view::EditorView;
 use crate::multi_cursor::word_range;
 use crate::tab_bar::{self, TAB_BAR_HEIGHT, TabHit};
 
+/// タブをドラッグしたまま端にいる時、タブを1つ送る間隔。
+const TAB_AUTOSCROLL_INTERVAL: Duration = Duration::from_millis(150);
+
 /// ドラッグ中の対象。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Drag {
-    /// タブを並べ替え中（今の位置）。
-    Tab(usize),
+    /// タブを並べ替え中（今の位置と、最後のポインタの x。端での自動スクロールに使う）。
+    Tab { index: usize, x: f64 },
     /// テキストを選択中（選択の起点）。
     Text { anchor: usize },
     /// 矩形選択中（⌥ドラッグ。起点の行と行頭からの x）。
@@ -77,17 +83,11 @@ impl EditorView {
     pub(crate) fn handle_mouse_dragged(&self, event: &NSEvent) {
         let point = self.convertPoint_fromView(event.locationInWindow(), None);
         match self.ivars().drag.get() {
-            Some(Drag::Tab(from)) => {
-                let to = {
-                    let mut state = self.ivars().state.borrow_mut();
-                    let slots =
-                        tab_bar::layout(state.workspace.tabs().len(), self.bounds().size.width, state.tabs_left());
-                    let to = tab_bar::drop_index(&slots, point.x);
-                    state.workspace.move_tab(from, to);
-                    to
-                };
-                self.ivars().drag.set(Some(Drag::Tab(to)));
+            Some(Drag::Tab { index, .. }) => {
+                let to = self.ivars().state.borrow_mut().drag_tab_to(index, point.x);
+                self.ivars().drag.set(Some(Drag::Tab { index: to, x: point.x }));
                 self.after_change(false);
+                self.schedule_tab_autoscroll();
             }
             Some(Drag::Text { anchor }) => {
                 {
@@ -113,24 +113,38 @@ impl EditorView {
         }
     }
 
+    /// タブをドラッグしたまま端にいる間、`TAB_AUTOSCROLL_INTERVAL` ごとにタブを1つずつ端の向きへ動かす
+    /// （ポインタを止めていても送り続ける）。ドラッグを終えるか端から離れたら止まる。
+    fn schedule_tab_autoscroll(&self) {
+        if self.ivars().tab_autoscroll_pending.replace(true) {
+            return;
+        }
+        let when = DispatchTime::try_from(TAB_AUTOSCROLL_INTERVAL).unwrap_or(DispatchTime::NOW);
+        let _ = DispatchQueue::main().after(when, || with_view(|view| view.tab_autoscroll_tick()));
+    }
+
+    fn tab_autoscroll_tick(&self) {
+        self.ivars().tab_autoscroll_pending.set(false);
+        let Some(Drag::Tab { index, x }) = self.ivars().drag.get() else { return };
+        let Some(to) = self.ivars().state.borrow_mut().autoscroll_dragged_tab(index, x) else { return };
+        self.ivars().drag.set(Some(Drag::Tab { index: to, x }));
+        self.after_change(false);
+        self.schedule_tab_autoscroll();
+    }
+
     fn tab_bar_mouse_down(&self, event: &NSEvent, point: NSPoint) {
         let width = self.bounds().size.width;
         let hit = {
             let state = self.ivars().state.borrow();
-            let left = state.tabs_left();
-            tab_bar::hit_test(
-                &tab_bar::layout(state.workspace.tabs().len(), width, left),
-                width,
-                left,
-                point.x,
-                point.y,
-            )
+            let strip = state.tab_strip();
+            let slots = strip.layout(state.workspace.tabs().len(), width);
+            tab_bar::hit_test(&slots, width, &strip, point.x, point.y)
         };
         match hit {
             TabHit::Tab(index) => {
                 self.cancel_composition();
                 self.ivars().state.borrow_mut().workspace.select(index);
-                self.ivars().drag.set(Some(Drag::Tab(index)));
+                self.ivars().drag.set(Some(Drag::Tab { index, x: point.x }));
                 self.after_change(false);
             }
             TabHit::Close(index) => self.close_tab(index),

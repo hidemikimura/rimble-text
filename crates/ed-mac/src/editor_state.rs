@@ -25,6 +25,7 @@ use crate::scene::{self, Geometry, Painter, TEXT_TOP};
 use crate::settings::Settings;
 use crate::signpost;
 use crate::startup::{StartupClock, mark};
+use crate::tab_bar::TabStrip;
 use crate::text_layout::{FontSpec, Shaper};
 use crate::workspace::{Tab, Workspace};
 
@@ -62,6 +63,10 @@ pub struct EditorState {
     refused: bool,
     /// Markdown のプレビューの WebView に出しているもの。
     pub preview: crate::preview::PreviewSync,
+    /// タブ列の横スクロール量（描く時に範囲へ収める）。
+    tab_scroll: f64,
+    /// 最後にアクティブなタブを見えるようにした時の（タブ・ウィンドウの幅・タブの幅）。変わったら送り直す。
+    tab_revealed: Option<(crate::workspace::TabId, f64, f64)>,
 }
 
 impl EditorState {
@@ -97,6 +102,8 @@ impl EditorState {
             indent: Settings::default().indent_unit(),
             refused: false,
             preview: Default::default(),
+            tab_scroll: 0.0,
+            tab_revealed: None,
         }
     }
 
@@ -117,12 +124,59 @@ impl EditorState {
         let lines = self.workspace.active().document.buffer.text().line_count();
         Geometry::new(self.view_size.width, self.view_size.height, lines, self.digit_width)
             .with_panel(self.panel_height)
-            .with_tabs_left(self.tabs_left())
+            .with_tabs(self.tab_strip())
     }
 
-    /// タブ列の左端。
-    pub fn tabs_left(&self) -> f64 {
-        crate::tab_bar::tabs_left(self.full_screen)
+    /// タブ列（スクロール量はタブの数とビューの幅に収めたもの）。
+    pub fn tab_strip(&self) -> TabStrip {
+        let left = crate::tab_bar::tabs_left(self.full_screen);
+        let strip = TabStrip { left, tab_width: self.settings.tab_bar_tab_width, scroll: self.tab_scroll };
+        strip.clamped(self.workspace.tabs().len(), self.view_size.width)
+    }
+
+    /// タブ列を横にスクロールする（タブバーの上でのホイール・トラックパッド）。
+    /// タブが収まっていてスクロールできなければ `false`（テキストをスクロールする）。
+    pub fn scroll_tabs_by(&mut self, delta: f64) -> bool {
+        let (count, width) = (self.workspace.tabs().len(), self.view_size.width);
+        let strip = self.tab_strip();
+        if strip.max_scroll(count, width) <= 0.0 {
+            return false;
+        }
+        self.tab_scroll = strip.scrolled_by(delta, count, width).scroll;
+        true
+    }
+
+    /// ドラッグ中のタブ `from` を x の位置へ動かし、動かした先の位置を返す。x は見える範囲に収めてから使い、
+    /// 動かしたタブが見えるまで送る（端へ持っていくと、少しずつ送りながら並べ替えられる）。
+    pub fn drag_tab_to(&mut self, from: usize, x: f64) -> usize {
+        let to = self.tab_strip().drop_index(self.workspace.tabs().len(), self.view_size.width, x);
+        self.workspace.move_tab(from, to);
+        self.tab_revealed = None;
+        to
+    }
+
+    /// ドラッグ中のタブを端へ持っていった時の自動スクロールの1段: タブを `direction` へ1つ動かし、
+    /// 見えるまで送る（隠れていた隣のタブが1つ見えてくる）。送れなければ `None`。
+    pub fn autoscroll_dragged_tab(&mut self, from: usize, x: f64) -> Option<usize> {
+        let count = self.workspace.tabs().len();
+        let direction = self.tab_strip().autoscroll_direction(count, self.view_size.width, x)?;
+        let to = from.saturating_add_signed(direction).min(count.saturating_sub(1));
+        self.workspace.move_tab(from, to);
+        self.tab_revealed = None;
+        Some(to)
+    }
+
+    /// アクティブなタブ・ウィンドウの幅・タブの幅のどれかが変わっていたら、アクティブなタブが全部見えるまで
+    /// タブ列をスクロールする。変わっていなければ範囲に収めるだけ（ホイールで送った位置を保つ）。
+    fn reveal_active_tab(&mut self) {
+        let key = (self.workspace.active().id, self.view_size.width, self.settings.tab_bar_tab_width);
+        if self.tab_revealed == Some(key) {
+            self.tab_scroll = self.tab_strip().scroll;
+            return;
+        }
+        self.tab_revealed = Some(key);
+        let (index, count) = (self.workspace.active_index(), self.workspace.tabs().len());
+        self.tab_scroll = self.tab_strip().revealing(index, count, self.view_size.width).scroll;
     }
 
     pub fn set_view_size(&mut self, size: CGSize) {
@@ -413,6 +467,7 @@ impl EditorState {
     pub fn render(&mut self, layer: &Retained<CAMetalLayer>) {
         let _frame = signpost::interval(c"frame");
         self.sync_viewports();
+        self.reveal_active_tab();
         let scale = self.scale;
         let geometry = self.geometry();
         let first = self.startup.is_some();

@@ -20,6 +20,7 @@ Rust製の macOS 用テキストエディタ（Sublime Text 風）。設計は [
 - **Markdown のプレビュー（2026-12-11）** — `.md`・`.markdown` のタブで、ステータスバーの「編集｜プレビュー」・⌘⇧V（`toggleMarkdownPreview:`）・表示メニューでエディタと WKWebView のプレビューを切り替える。pulldown-cmark（GFM の表・チェックボックスなど）、ローカル画像は data: で埋め込み、JavaScript・外部の画像は使わない。設計との差と既知の制限は DESIGN.md 11章「Markdown のプレビュー」。
 - **ファイルのドロップ（2026-12-11）** — Finder などからウィンドウに落としたファイルを新しいタブで開く（⌘O と同じ経路）。Markdown のプレビュー中のテキスト領域でも受ける。設計との差と既知の制限は DESIGN.md 11章「ファイルのドロップ」。
 - **v0.4.0 公開（2026-12-11）** — Markdown のプレビューの切り替えとファイルのドロップ。0.3.0 からの自動更新を利用者が確認した。
+- **タブの固定幅と横スクロール（2026-12-11）** — タブは設定 `tab_bar_tab_width`（既定 180pt）の同じ幅で並べ、収まらない分はタブバーの上のスクロールで横に送る。選んだタブは見えるまで自動で送り、ドラッグ中に端へ持っていくと送り続ける。手動確認（m1 の 40〜47・44a・44b）は利用者が確認済み。設計との差と既知の制限は DESIGN.md 11章「タブの固定幅と横スクロール」。
 - 次: 未定（UI 用フォントの分離など）。
 - 手動確認手順: 編集とタブ [docs/manual-test-m1.md](docs/manual-test-m1.md)、日本語入力 [docs/manual-test-ime.md](docs/manual-test-ime.md)、未保存復元 [docs/manual-test-m2.md](docs/manual-test-m2.md)、文字コード [docs/manual-test-m3.md](docs/manual-test-m3.md)、大容量 [docs/manual-test-m4.md](docs/manual-test-m4.md)、JSON と検索 [docs/manual-test-m5.md](docs/manual-test-m5.md)、仕上げ [docs/manual-test-m6.md](docs/manual-test-m6.md)、配色 [docs/manual-test-colors.md](docs/manual-test-colors.md)、Markdown のプレビュー [docs/manual-test-markdown.md](docs/manual-test-markdown.md)
 
@@ -103,7 +104,7 @@ ed-mac の主なファイル:
 
 - 起動とメニュー: `app.rs`（デリゲート・ウィンドウ。セッションより先に設定・キーバインドの読み込みを頼む）、`menu.rs`（項目はタイトルとアクションだけ。キーは `apply_keymap` がキーバインドから付ける。`perform` で項目を実行）
 - ビュー: `editor_view.rs`（NSView＋NSTextInputClient＋NSDraggingDestination）、`file_drop.rs`（ドロップ先の登録・ドラッグ中の内容からファイルのパスを取り出す。テストあり）、`editor_mouse.rs`、`editor_actions.rs`（ファイル・タブ・クリップボード・I/O 応答）、`save_actions.rs`（保存・損失ありの確認・表現できない文字）、`encoding_actions.rs`（開き直す・文字コードを指定して保存・改行コードの変換・ステータスバーのクリック（メニュー・パスのコピー）・validateMenuItem）
-- 状態とロジック（AppKit 非依存でテストあり）: `editor_state.rs`、`workspace.rs`（タブ＝文書＋ビュー、復元待ちのタブ、読み込みの進捗と先頭表示）、`long_line.rs`（長大行の塊の分け方と横位置の見積もり。短い行は行全体を1つの塊として返す）、`session.rs`（session.json の組み立てと flush する差分の収集）、`editing.rs`、`motion.rs`、`commands.rs`（セレクタ名→コマンド）、`ime.rs`（未確定文字列を含む UTF-16 座標。表示行は塊単位）、`tab_bar.rs`、`status_bar.rs`（項目・当たり判定・文字コードの選択肢の番号・左端のカーソル位置／選択文字数・パスのコピーボタンの文言）、`viewport.rs`
+- 状態とロジック（AppKit 非依存でテストあり）: `editor_state.rs`、`workspace.rs`（タブ＝文書＋ビュー、復元待ちのタブ、読み込みの進捗と先頭表示）、`long_line.rs`（長大行の塊の分け方と横位置の見積もり。短い行は行全体を1つの塊として返す）、`session.rs`（session.json の組み立てと flush する差分の収集）、`editing.rs`、`motion.rs`、`commands.rs`（セレクタ名→コマンド）、`ime.rs`（未確定文字列を含む UTF-16 座標。表示行は塊単位）、`tab_bar.rs`（`TabStrip`: タブ列の配置・横スクロールの範囲・選んだタブを見せる量・当たり判定）、`status_bar.rs`（項目・当たり判定・文字コードの選択肢の番号・左端のカーソル位置／選択文字数・パスのコピーボタンの文言）、`viewport.rs`
 - 描画: `scene.rs`／`scene_chrome.rs`（1フレーム分の矩形列。検索の一致・検索バーの背景・パレットの一覧も）、`text_layout.rs`（CoreText）、`metrics.rs`（書記素境界）、`glyph_atlas.rs`、`renderer.rs`/`gpu.rs`/`shaders/text.metal`
 - JSON・検索・パレット: `compute_worker.rs`（計算用スレッド。JSON・検索・すべて置換。最初に使う時に起こす）、`json_format.rs`／`json_actions.rs`（整形する範囲・設定、応答の振り分け）、`find.rs`（検索結果・次／前・件数・`FindSession`）、`find_bar.rs`（AppKit の部品）、`find_actions.rs`、`palette.rs`（あいまい検索・状態・配置）、`palette_actions.rs`（メニューから候補を集めて実行）
 - マルチカーソル: `multi_cursor.rs`（⌘D の条件と追加・スキップ、`OccurrenceQueue`、⌃⇧↑↓、⌘⇧L、矩形選択、`word_range`。テストあり）、`multi_cursor_actions.rs`（選択メニューのアクション、⌘D の結果の受け取り、⌥ドラッグ）

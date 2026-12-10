@@ -39,9 +39,21 @@ pub fn gutter(p: &mut Painter<'_>, tab: &Tab) -> Result<(), AtlasError> {
 /// タブバー（不透明）。
 pub fn tab_bar(p: &mut Painter<'_>, workspace: &Workspace) -> Result<(), AtlasError> {
     p.rect(0.0, 0.0, p.geometry.width, TAB_BAR_HEIGHT, p.colors.bar);
-    let slots = tab_bar::layout(workspace.tabs().len(), p.geometry.width, p.geometry.tabs_left);
+    let strip = p.geometry.tabs;
+    let slots = strip.layout(workspace.tabs().len(), p.geometry.width);
+    let right = strip.visible_right(p.geometry.width);
     for (index, (tab, slot)) in workspace.tabs().iter().zip(&slots).enumerate() {
-        tab_item(p, tab, slot, index == workspace.active_index())?;
+        if slot.x + slot.width > strip.left && slot.x < right {
+            tab_item(p, tab, slot, index == workspace.active_index())?;
+        }
+    }
+    // 見える範囲からはみ出したタブの端を、バーの色で覆って隠す（後に積んだものが上）。
+    // 幅 0 でも矩形は 1 ピクセル描かれるので、覆う所がなければ積まない（フルスクリーンの左端など）。
+    if strip.left > 0.0 {
+        p.rect(0.0, 0.0, strip.left, TAB_BAR_HEIGHT, p.colors.bar);
+    }
+    if p.geometry.width > right {
+        p.rect(right, 0.0, p.geometry.width - right, TAB_BAR_HEIGHT, p.colors.bar);
     }
     new_tab_button(p, &slots)
 }
@@ -64,7 +76,7 @@ fn tab_item(p: &mut Painter<'_>, tab: &Tab, slot: &TabSlot, active: bool) -> Res
 
 /// タブ列の右の「＋」（新規タブ）。
 fn new_tab_button(p: &mut Painter<'_>, slots: &[TabSlot]) -> Result<(), AtlasError> {
-    let x = tab_bar::new_tab_button_x(slots, p.geometry.width, p.geometry.tabs_left);
+    let x = tab_bar::new_tab_button_x(slots, p.geometry.width, p.geometry.tabs.left);
     let height = TAB_BAR_HEIGHT - TAB_INSET_Y;
     let top = TAB_INSET_Y + (height - p.shaper.line_height) / 2.0;
     let layout = p.shaper.layout(NEW_TAB_MARK);

@@ -50,6 +50,8 @@ pub struct EditorIvars {
     pub(crate) palette_field: OnceCell<Retained<objc2_app_kit::NSTextField>>,
     pub(crate) palette_items: RefCell<Vec<Retained<NSMenuItem>>>,
     pub(crate) drag: Cell<Option<Drag>>,
+    /// タブのドラッグ中の端での自動スクロールを予約済み。
+    pub(crate) tab_autoscroll_pending: Cell<bool>,
     /// ウィンドウに最後に設定したタイトルと未保存の印（変わった時だけ設定し直す）。
     window_title: RefCell<(String, bool)>,
     /// session.json の書き出しを予約済み。
@@ -174,7 +176,14 @@ define_class!(
                     dx *= state.line_height();
                     dy *= state.line_height();
                 }
-                state.scroll_by(-dx, -dy);
+                let point = self.convertPoint_fromView(event.locationInWindow(), None);
+                // タブバーの上では縦のホイールも横に使う（マウスのホイールでもタブ列を送れるように）。
+                // タブが収まっていて送れなければ、従来どおりテキストをスクロールする。
+                let delta = if dx.abs() > dy.abs() { dx } else { dy };
+                let on_tabs = point.y < crate::tab_bar::TAB_BAR_HEIGHT && state.scroll_tabs_by(-delta);
+                if !on_tabs {
+                    state.scroll_by(-dx, -dy);
+                }
             }
             self.after_change(false);
         }
@@ -569,6 +578,7 @@ impl EditorView {
             palette_field: OnceCell::new(),
             palette_items: RefCell::new(Vec::new()),
             drag: Cell::new(None),
+            tab_autoscroll_pending: Cell::new(false),
             window_title: RefCell::new((String::new(), false)),
             session_write_pending: Cell::new(false),
             flush_pending: Cell::new(false),

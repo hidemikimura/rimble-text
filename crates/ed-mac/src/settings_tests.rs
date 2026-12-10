@@ -8,13 +8,14 @@ fn the_default_file_matches_the_default_values() {
         tab_size: 1,
         check_for_updates: false,
         color_scheme: String::new(),
+        tab_bar_tab_width: 1.0,
         ..Settings::default()
     };
     for (key, value) in &defaults {
         apply(&mut settings, key, value).unwrap();
     }
     assert_eq!(settings, Settings::default());
-    assert_eq!(defaults.len(), 8);
+    assert_eq!(defaults.len(), 9);
 }
 
 #[test]

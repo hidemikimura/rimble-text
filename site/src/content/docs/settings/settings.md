@@ -29,6 +29,7 @@ description: Settings.jsonc でフォント・タブ幅・JSON の字下げな�
 | `tab_size` | `4` | タブ1つの幅（空白の数、1〜16）。Tab キーで空白を入れる時もこの数だけ入れる |
 | `translate_tabs_to_spaces` | `true` | Tab キーで空白を入れる。`false` ならタブ文字を入れる |
 | `json_indent` | `"tab"` | JSON を整形する時の字下げ1段。`"tab"` か空白の数（1〜8） |
+| `tab_bar_tab_width` | `180` | タブバーのタブ1つの幅（ポイント、60〜600）。収まらないタブはタブバーを横にスクロールして見る。[タブ](/guide/editing/#タブ) |
 | `session_flush_seconds` | `30` | 未保存の編集を書き出す間隔（秒、1〜3600）。[未保存の編集の復元](/guide/session/) |
 | `check_for_updates` | `true` | 起動時に新しい版があるか確かめる。[更新](/guide/install/#更新) |
 
