@@ -144,6 +144,8 @@ impl PreviewView {
         // SAFETY: デリゲートは `self.delegate` が WebView と同じ間だけ保つ。
         unsafe { web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
         web.setHidden(true);
+        // ドロップは WebView で受けず、下のエディタビューに渡して新しいタブで開く（`file_drop.rs`）。
+        web.unregisterDraggedTypes();
         Self { web, delegate }
     }
 

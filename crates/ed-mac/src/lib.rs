@@ -18,6 +18,7 @@ mod editor_mouse;
 mod editor_state;
 mod editor_view;
 mod encoding_actions;
+mod file_drop;
 mod find;
 mod find_actions;
 mod find_bar;

@@ -8,11 +8,12 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::time::Instant;
 
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObjectProtocol, Sel};
+use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSControl, NSControlTextEditingDelegate, NSEvent, NSMenuItem, NSResponder, NSTextFieldDelegate, NSTextInputClient,
-    NSTextView, NSView, NSViewLayerContentsRedrawPolicy,
+    NSControl, NSControlTextEditingDelegate, NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSEvent,
+    NSMenuItem, NSResponder, NSTextFieldDelegate, NSTextInputClient, NSTextView, NSView,
+    NSViewLayerContentsRedrawPolicy,
 };
 use objc2_foundation::{
     NSArray, NSAttributedString, NSAttributedStringKey, NSNotFound, NSNotification, NSPoint, NSRange, NSRangePointer,
@@ -25,6 +26,7 @@ use crate::compute_worker::ComputeWorker;
 use crate::config_files::ConfigKind;
 use crate::editor_mouse::Drag;
 use crate::editor_state::EditorState;
+use crate::file_drop;
 use crate::find::FindAction;
 use crate::find_bar::FindBar;
 use crate::io_worker::IoWorker;
@@ -444,6 +446,30 @@ define_class!(
     // SAFETY: NSControlTextEditingDelegate の他に要るメソッドはない（すべて任意）。
     unsafe impl NSTextFieldDelegate for EditorView {}
 
+    /// Finder などからドロップされたファイルを新しいタブで開く（`file_drop.rs`）。
+    // SAFETY: 各メソッドのシグネチャはプロトコル定義と一致する。
+    unsafe impl NSDraggingDestination for EditorView {
+        #[unsafe(method(draggingEntered:))]
+        fn dragging_entered(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            file_drop::operation(sender)
+        }
+
+        #[unsafe(method(draggingUpdated:))]
+        fn dragging_updated(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            file_drop::operation(sender)
+        }
+
+        #[unsafe(method(performDragOperation:))]
+        fn perform_drag_operation(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+            let paths = file_drop::dropped_paths(sender);
+            let accepted = !paths.is_empty();
+            if accepted {
+                self.open_paths(paths);
+            }
+            accepted
+        }
+    }
+
     // SAFETY: 各メソッドのシグネチャはプロトコル定義と一致する。
     unsafe impl NSTextInputClient for EditorView {
         #[unsafe(method(insertText:replacementRange:))]
@@ -556,6 +582,7 @@ impl EditorView {
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
         this.setLayerContentsRedrawPolicy(NSViewLayerContentsRedrawPolicy::OnSetNeedsDisplay);
         this.setWantsLayer(true);
+        file_drop::register(&this);
         this.ivars().state.borrow_mut().set_view_size(frame.size);
         this
     }
