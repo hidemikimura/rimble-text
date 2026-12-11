@@ -23,6 +23,14 @@ pub(crate) struct Injections {
     pub language: Option<u32>,
 }
 
+/// tree-sitter-css 0.25.0 の問い合わせの後ろに足す規則（後の規則が勝つ扱いで、想定と違う色になる所を直す）。
+/// - カスタムプロパティ（`--x`）の @variable が一般の `(property_name) @property` より先にあり、@property になる。
+/// - `(pseudo_element_selector (tag_name) @attribute)` が `p::before` の `p`（`::` の前のセレクタ）にも当たる。
+const CSS_EXTRA_HIGHLIGHTS: &str = "
+((property_name) @variable (#match? @variable \"^--\"))
+(pseudo_element_selector (tag_name) @tag \"::\")
+";
+
 struct Source {
     language: tree_sitter::Language,
     highlights: Vec<&'static str>,
@@ -69,13 +77,23 @@ fn source(language: Language) -> Source {
                 None,
             ),
             L::Python => (tree_sitter_python::LANGUAGE.into(), vec![tree_sitter_python::HIGHLIGHTS_QUERY], None),
+            L::Css => {
+                (tree_sitter_css::LANGUAGE.into(), vec![tree_sitter_css::HIGHLIGHTS_QUERY, CSS_EXTRA_HIGHLIGHTS], None)
+            }
+            // 注入は <script> → JavaScript、<style> → CSS。
+            L::Html => (
+                tree_sitter_html::LANGUAGE.into(),
+                vec![tree_sitter_html::HIGHLIGHTS_QUERY],
+                Some(tree_sitter_html::INJECTIONS_QUERY),
+            ),
         };
     Source { language: grammar, highlights, injections }
 }
 
 /// 言語の設定。問い合わせが読めなければ `None`（文法クレートと tree-sitter の版の食い違い。テストで検出する）。
 pub(crate) fn config(language: Language) -> Option<&'static LanguageConfig> {
-    static CONFIGS: [OnceLock<Option<LanguageConfig>>; Language::ALL.len()] = [const { OnceLock::new() }; 8];
+    static CONFIGS: [OnceLock<Option<LanguageConfig>>; Language::ALL.len()] =
+        [const { OnceLock::new() }; Language::ALL.len()];
     CONFIGS[language.index()].get_or_init(|| build(language).ok()).as_ref()
 }
 

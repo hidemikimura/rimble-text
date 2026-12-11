@@ -21,7 +21,7 @@ description: Rimble Text についてよく聞かれること。
 
 ## シンタックスハイライトはありますか
 
-あります。Rust・JSON・Markdown・JavaScript・TypeScript・Python に対応しています。2MB より大きいファイルには既定では色を付けません。[シンタックスハイライト](/guide/syntax-highlighting/)を見てください。
+あります。Rust・JSON・Markdown・JavaScript・TypeScript・Python・CSS・HTML に対応しています。2MB より大きいファイルには既定では色を付けません。[シンタックスハイライト](/guide/syntax-highlighting/)を見てください。
 
 ## 設定を初めの状態に戻したい
 

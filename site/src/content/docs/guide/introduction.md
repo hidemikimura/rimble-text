@@ -17,7 +17,7 @@ Rimble Text は、Rust で書いた macOS 用のテキストエディタです�
 | 複数カーソル | ⌘D・⌘K ⌘D・⌃⇧↑↓・⌘⇧L・⌘クリック・⌥ドラッグ |
 | 検索と置換 | 正規表現・大文字小文字の区別・単語単位、すべて置換、一致をすべて選択 |
 | コマンドパレット | ⌘⇧P でメニューの操作を名前で探して実行 |
-| シンタックスハイライト | Rust・JSON・Markdown・JavaScript・TypeScript・Python |
+| シンタックスハイライト | Rust・JSON・Markdown・JavaScript・TypeScript・Python・CSS・HTML |
 | JSON | 整形・圧縮（JSONC のコメントにも対応） |
 | 文字コード | 自動判定、指定して開き直す・保存、改行コードの変換 |
 | 大きなファイル | 10GB でも約2秒で編集可能 |

@@ -573,6 +573,8 @@ M0で最大のリスク（自前描画とIME）を先に潰し、M5で必須7機
 - 計測（Apple Silicon、`cargo bench -p ed-syntax`）: 1MB で、初回の解析は Rust 74ms・JSON 56ms・Markdown 111ms、文字列の中の1文字の後の再解析は Rust 6.9ms・JSON 1.7ms・Markdown 26ms、見えている範囲の色分けは Rust 1.1ms・JSON 0.5ms・Markdown 7.2ms。10MB では再解析が Rust 97ms・JSON 30ms・Markdown 265ms（tree-sitter の差分の再解析が最上位の項目の数に比例するため）。解析は構文スレッドで行い、間に合わない間は前の色をずらして描くので入力は止まらない。
 - 起動時間は変わらない（最初のフレームは色なし。構文スレッドは最初に色を付ける時に起こし、文法も使う時に読む）。実行ファイルは文法の分だけ大きくなった（2.75MB → 8.68MB。主に TypeScript・TSX の表）。
 
+- CSS・HTML（2026-12-11 に追加）: `tree-sitter-css` 0.25.0・`tree-sitter-html` 0.23.2。拡張子は `.css`、`.html`・`.htm`・`.xhtml`。言語のスコープは `source.css`・`text.html.basic`（Sublime と同じ。`text.html` の選択子は Markdown の `text.html.markdown` にも当たる）。問い合わせは各文法クレートの `highlights.scm`。CSS は `(property_name) @variable`（`--` で始まるカスタムプロパティ）が一般の `(property_name) @property` より先に書かれていて、後の規則が勝つ扱いではカスタムプロパティもプロパティになるため、同じ規則を後ろにもう1つ足した。また `(pseudo_element_selector (tag_name) @attribute)` が `p::before` の `p`（`::` の前のセレクタ）にも当たるので、`::` の前のタグ名をタグに戻す規則も後ろに足した（どちらも `config.rs` の `CSS_EXTRA_HIGHLIGHTS`。独立したレビューで見つかった）。HTML の注入は文法クレートの `injections.scm`（`<script>` の中は JavaScript、`<style>` の中は CSS）。Markdown の HTML ブロックは tree-sitter-md の注入で HTML として色を付ける（コードブロックの `css`・`html` も）。注入の名前は `css`・`html`・`htm`・`xhtml`。キャプチャ名はすべて既存の表にあるもの（`tag`・`attribute`・`property`・`unit` の `type`・色の値の `string.special` など）で、表は変えていない。実行ファイルは 8.84MB（8,843,104 バイト）になった。
+
 既知の制限（シンタックスハイライト）
 
 - Markdown は 1MB でも1文字の入力から色が付くまで 30ms 前後かかる（再解析と、段落ごとの注入の解析）。
@@ -581,6 +583,8 @@ M0で最大のリスク（自前描画とIME）を先に潰し、M5で必須7機
 - tree-sitter-rust 0.24.2 の「全て大文字の識別子は定数」の規則は正規表現の誤り（末尾に `'`）で当たらないので、定数は型と同じ色になる。
 - tree-sitter に渡す行・列は ed-core と同じく CR だけの改行も行に数える（tree-sitter は LF だけを数える）。色分けはバイト位置で決まるので見た目には影響しない。
 - 上限を超える文書・読み込み中・集計中の文書には色を付けない。上限を超えるまで編集で大きくした文書は、その時点で色が消える。
+- CSS: 組み込みの配色は `variable.other.member` に色を付けないので、プロパティ名・クラス名・ID 名は文字の既定の色になる（JavaScript・Rust のフィールドと同じ扱い）。色の値（`#fff`）は tree-sitter-css のキャプチャが `@string.special` なので `string.regexp`（正規表現と同じ色）になる。SCSS・Less は対象外。
+- HTML: `<script type="module">` 以外の種類（`type="text/template"` など）も JavaScript として色を付ける（文法クレートの注入のまま）。属性の中の JavaScript（`onclick`）・CSS（`style`）には色を付けない。Vue・Svelte などのテンプレートは対象外。
 
 ## 12. リスクと決定事項
 

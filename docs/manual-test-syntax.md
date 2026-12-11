@@ -13,7 +13,7 @@ RIMBLE_CONFIG_DIR=/tmp/rimble-cfg RIMBLE_SESSION_DIR=/tmp/rimble-session cargo r
 yes 'fn a() {}' | head -c 3000000 > /tmp/big.rs
 ```
 
-デバッグビルドで、Rust・Markdown・JSON・TypeScript（明るい配色）・Python の色、行頭に `let x = "typed` と打った直後の色は確認済み（`RIMBLE_DUMP_FRAME`）。下はキー入力・スクロール・IME など、自分では確かめられなかった操作。
+デバッグビルドで、Rust・Markdown・JSON・TypeScript（明るい配色）・Python・CSS・HTML（`<style>`・`<script>` の中も）の色、行頭に `let x = "typed` と打った直後の色は確認済み（`RIMBLE_DUMP_FRAME`）。下はキー入力・スクロール・IME など、自分では確かめられなかった操作。
 
 | # | 操作 | 期待される結果 |
 | --- | --- | --- |
@@ -35,3 +35,7 @@ yes 'fn a() {}' | head -c 3000000 > /tmp/big.rs
 | 16 | 無題のタブで打つ → ⌘S で `a.py` として保存 | 保存した時に Python の色が付く |
 | 17 | `.txt` のファイル | 色は付かない |
 | 18 | 色を付けたタブを10個以上開いて順に切り替える | どのタブも表示すると色が付く（しばらく見ていなかったタブは、表示した時に一瞬色なしになってもよい） |
+| 19 | `.css` のファイルを開き、`a { color: red; }` の後ろの行に `/*` を打つ → ⌘Z | セレクタ（タグ・疑似クラス）・数値・単位・文字列・`@media` などに色が付く。`/*` で後ろがコメントの色になり、⌘Z で戻る |
+| 20 | `.html` のファイルを開き、`<style>` と `<script>` の中で打つ | タグ・属性・属性の値・コメントに色が付き、`<style>` の中は CSS、`<script>` の中は JavaScript の色になる。打つたびに色が点滅しない |
+| 21 | Markdown に ```` ```css ```` と ```` ```html ```` のコードブロック、空行で区切った `<div class="a">` だけの行を書く | どれも CSS・HTML の色が付く |
+| 22 | 無題のタブで打つ → ⌘S で `a.css` として保存 | 保存した時に CSS の色が付く |

@@ -1,6 +1,6 @@
 ---
 title: シンタックスハイライト
-description: Rust・JSON・Markdown・JavaScript・TypeScript・Python のファイルに、配色の規則で色を付ける。
+description: Rust・JSON・Markdown・JavaScript・TypeScript・Python・CSS・HTML のファイルに、配色の規則で色を付ける。
 ---
 
 拡張子で言語を決め、キーワード・文字列・コメント・関数・型などに色を付けます。色は[配色](/settings/color-scheme/#シンタックスハイライトの色rules)の `rules` で変えられます。
@@ -11,10 +11,12 @@ description: Rust・JSON・Markdown・JavaScript・TypeScript・Python のファ
 | --- | --- |
 | Rust | `.rs` |
 | JSON・JSONC | `.json`・`.jsonc`（設定とキーバインドのファイルも） |
-| Markdown | `.md`・`.markdown`（段落の中の強調・コード・リンク、言語を書いたコードブロックの中も） |
+| Markdown | `.md`・`.markdown`（段落の中の強調・コード・リンク、言語を書いたコードブロックの中、HTML のブロックも） |
 | JavaScript | `.js`・`.mjs`・`.cjs`・`.jsx` |
 | TypeScript | `.ts`・`.mts`・`.cts`・`.tsx` |
 | Python | `.py`・`.pyi` |
+| CSS | `.css` |
+| HTML | `.html`・`.htm`・`.xhtml`（`<script>` の中は JavaScript、`<style>` の中は CSS として） |
 
 それ以外の拡張子と無題のタブには色を付けません。無題のタブを名前を付けて保存すると、その拡張子の言語で色が付きます。言語を手で選ぶことはできません。
 

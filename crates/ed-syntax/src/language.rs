@@ -13,10 +13,12 @@ pub enum Language {
     TypeScript,
     Tsx,
     Python,
+    Css,
+    Html,
 }
 
 impl Language {
-    pub const ALL: [Language; 8] = [
+    pub const ALL: [Language; 10] = [
         Language::Rust,
         Language::Json,
         Language::Markdown,
@@ -25,6 +27,8 @@ impl Language {
         Language::TypeScript,
         Language::Tsx,
         Language::Python,
+        Language::Css,
+        Language::Html,
     ];
 
     /// 拡張子（大文字小文字は区別しない）から決める。対象外なら `None`。
@@ -38,6 +42,8 @@ impl Language {
             "ts" | "mts" | "cts" => Language::TypeScript,
             "tsx" => Language::Tsx,
             "py" | "pyi" => Language::Python,
+            "css" => Language::Css,
+            "html" | "htm" | "xhtml" => Language::Html,
             _ => return None,
         })
     }
@@ -53,6 +59,8 @@ impl Language {
             "typescript" | "ts" => Language::TypeScript,
             "tsx" => Language::Tsx,
             "python" | "py" | "python3" => Language::Python,
+            "css" => Language::Css,
+            "html" | "htm" | "xhtml" => Language::Html,
             _ => return None,
         })
     }
@@ -67,6 +75,8 @@ impl Language {
             Language::TypeScript => "source.ts",
             Language::Tsx => "source.tsx",
             Language::Python => "source.python",
+            Language::Css => "source.css",
+            Language::Html => "text.html.basic",
         }
     }
 

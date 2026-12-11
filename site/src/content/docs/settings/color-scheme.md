@@ -112,12 +112,12 @@ Sublime Text と同じく、自分のファイルの `variables` と `globals` �
 | `keyword`・`keyword.operator` | キーワード・演算子 |
 | `storage.type`・`entity.name.type` | 組み込みの型・型の名前 |
 | `entity.name.function`・`support.function`・`support.macro` | 関数・組み込みの関数・マクロ |
-| `variable.parameter`・`variable.language`・`variable.other.member` | 引数・`self` や `this`・フィールド |
-| `entity.name.tag`・`entity.other.attribute-name` | JSX のタグ・属性 |
+| `variable.parameter`・`variable.language`・`variable.other`・`variable.other.member` | 引数・`self` や `this`・変数（CSS のカスタムプロパティ）・フィールド（CSS のプロパティ名・クラス名） |
+| `entity.name.tag`・`entity.other.attribute-name` | HTML・JSX のタグ・属性、CSS のタグのセレクタ・疑似クラス |
 | `meta.mapping.key string.quoted` | JSON のキー |
 | `markup.heading`・`markup.bold`・`markup.italic`・`markup.raw`・`markup.underline.link` | Markdown の見出し・強調・コード・リンク |
 
-外側には言語のスコープ（`source.rust`・`source.json`・`text.html.markdown`・`source.js`・`source.ts`・`source.tsx`・`source.python`）があります。
+外側には言語のスコープ（`source.rust`・`source.json`・`text.html.markdown`・`source.js`・`source.ts`・`source.tsx`・`source.python`・`source.css`・`text.html.basic`）があります。CSS の色の値（`#fff`）は `string.regexp`、単位（`px`）は `entity.name.type` です。
 
 使うのは `foreground` だけです。`font_style`（太字・斜体）・`background`・`selection_foreground` は使いません。
 

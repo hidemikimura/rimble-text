@@ -46,7 +46,11 @@ fn language_from_path_and_name() {
     assert_eq!(Language::from_path(Path::new("x.txt")), None);
     assert_eq!(Language::from_path(Path::new("Makefile")), None);
     assert_eq!(Language::from_name(" Python "), Some(Language::Python));
-    assert_eq!(Language::from_name("html"), None);
+    assert_eq!(Language::from_path(Path::new("style.CSS")), Some(Language::Css));
+    assert_eq!(Language::from_path(Path::new("index.htm")), Some(Language::Html));
+    assert_eq!(Language::from_name("html"), Some(Language::Html));
+    assert_eq!(Language::from_name("css"), Some(Language::Css));
+    assert_eq!(Language::from_name("scss"), None);
 }
 
 #[test]
@@ -90,6 +94,58 @@ fn javascript_typescript_and_python() {
     let py = parsed(Language::Python, "def f(x):\n    return None  # c\n");
     assert_eq!(scope_at(&py, "def").as_deref(), Some("keyword"));
     assert_eq!(scope_at(&py, "# c").as_deref(), Some("comment"));
+}
+
+#[test]
+fn css_selectors_properties_and_values() {
+    let doc = parsed(
+        Language::Css,
+        "/* c */\n@media screen {\n  a.btn:hover, #main > p {\n    color: #fff;\n    --gap: 4px;\n    \
+         margin: calc(1em + 2px) !important;\n    font-family: \"Hiragino\";\n  }\n}\n",
+    );
+    assert_eq!(scope_at(&doc, "/* c").as_deref(), Some("comment"));
+    assert_eq!(scope_at(&doc, "@media").as_deref(), Some("keyword"));
+    assert_eq!(scope_at(&doc, "a.btn").as_deref(), Some("entity.name.tag"));
+    assert_eq!(scope_at(&doc, "btn").as_deref(), Some("variable.other.member"));
+    assert_eq!(scope_at(&doc, "hover").as_deref(), Some("entity.other.attribute-name"), "後の規則（疑似クラス）が勝つ");
+    assert_eq!(scope_at(&doc, "color").as_deref(), Some("variable.other.member"));
+    assert_eq!(scope_at(&doc, "--gap").as_deref(), Some("variable.other"), "カスタムプロパティは変数");
+    assert_eq!(scope_at(&doc, "fff").as_deref(), Some("string.regexp"));
+    assert_eq!(scope_at(&doc, "4px").as_deref(), Some("constant.numeric"));
+    assert_eq!(scope_at(&doc, "px;").as_deref(), Some("entity.name.type"));
+    assert_eq!(scope_at(&doc, "calc").as_deref(), Some("entity.name.function"));
+    assert_eq!(scope_at(&doc, "!important").as_deref(), Some("keyword"));
+    assert_eq!(scope_at(&doc, "\"Hiragino\"").as_deref(), Some("string.quoted"));
+    let pseudo = parsed(Language::Css, "p::before { }\n");
+    assert_eq!(scope_at(&pseudo, "p::").as_deref(), Some("entity.name.tag"), "疑似要素の前のタグ名はタグ");
+    assert_eq!(scope_at(&pseudo, "before").as_deref(), Some("entity.other.attribute-name"));
+}
+
+#[test]
+fn html_tags_attributes_and_injected_script_and_style() {
+    let doc = parsed(
+        Language::Html,
+        "<!DOCTYPE html>\n<!-- c -->\n<p class=\"x\">hi</p>\n<style>body { margin: 0; }</style>\n\
+         <script>const n = 1;</script>\n",
+    );
+    assert_eq!(scope_at(&doc, "DOCTYPE").as_deref(), Some("constant.other"));
+    assert_eq!(scope_at(&doc, "<!-- c").as_deref(), Some("comment"));
+    assert_eq!(scope_at(&doc, "p class").as_deref(), Some("entity.name.tag"));
+    assert_eq!(scope_at(&doc, "class").as_deref(), Some("entity.other.attribute-name"));
+    assert_eq!(scope_at(&doc, "x\"").as_deref(), Some("string.quoted"));
+    assert_eq!(scope_at(&doc, "hi"), None);
+    assert_eq!(scope_at(&doc, "body").as_deref(), Some("entity.name.tag"), "<style> の中は CSS");
+    assert_eq!(scope_at(&doc, "margin").as_deref(), Some("variable.other.member"));
+    assert_eq!(scope_at(&doc, "const").as_deref(), Some("keyword"), "<script> の中は JavaScript");
+}
+
+#[test]
+fn markdown_injects_css_and_html() {
+    let doc = parsed(Language::Markdown, "```css\nh1 { color: red; }\n```\n\n<div class=\"note\">\n\nText\n");
+    assert_eq!(scope_at(&doc, "h1").as_deref(), Some("entity.name.tag"));
+    assert_eq!(scope_at(&doc, "color").as_deref(), Some("variable.other.member"));
+    assert_eq!(scope_at(&doc, "div").as_deref(), Some("entity.name.tag"));
+    assert_eq!(scope_at(&doc, "class").as_deref(), Some("entity.other.attribute-name"));
 }
 
 #[test]
