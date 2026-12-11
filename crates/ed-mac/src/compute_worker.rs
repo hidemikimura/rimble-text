@@ -16,10 +16,11 @@ use ed_core::Text;
 use ed_json::{JsonError, Options};
 use ed_search::{Found, Matcher, Replaced};
 
+use crate::csv_preview;
 use crate::json_format::{self, Formatted};
 use crate::markdown;
 use crate::multi_cursor::overlaps_any;
-use crate::preview::Wanted;
+use crate::preview::{PreviewKind, Wanted};
 use crate::preview_file::PreviewFiles;
 use crate::signpost;
 use crate::workspace::TabId;
@@ -161,8 +162,13 @@ fn handle(request: ComputeRequest, preview_files: &mut PreviewFiles) -> Option<C
         }
         ComputeRequest::Markdown(wanted) => {
             let _span = signpost::interval(c"markdown preview");
-            let source = wanted.text.slice_to_string(0..wanted.text.len());
-            let html = markdown::to_html(&source, &wanted.style, wanted.base_dir.as_deref());
+            let html = match wanted.kind {
+                PreviewKind::Markdown => {
+                    let source = wanted.text.slice_to_string(0..wanted.text.len());
+                    markdown::to_html(&source, &wanted.style, wanted.base_dir.as_deref())
+                }
+                PreviewKind::Table { delimiter } => csv_preview::text_to_html(&wanted.text, delimiter, &wanted.style),
+            };
             #[cfg(debug_assertions)]
             crate::frame_dump::dump_preview_html(&html);
             let file = preview_files.write(&html);

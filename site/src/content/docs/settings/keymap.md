@@ -60,7 +60,7 @@ description: Keymap.jsonc でキーの割り当てを変える。続けて押す
 | `showFindBar:` / `showReplaceBar:` / `findNext:` / `findPrevious:` | 検索 / 置換 / 次・前を検索 |
 | `selectAllMatches:` / `useSelectionForFind:` / `replaceNext:` / `replaceAllMatches:` | すべての一致を選択 / 選択範囲で探す / 置換して次へ / すべて置換 |
 | `showCommandPalette:` / `formatJson:` / `minifyJson:` | コマンドパレット / JSON を整形 / JSON を圧縮 |
-| `toggleMarkdownPreview:` | Markdown のエディタとプレビューを切り替える（既定は <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>V</kbd>） |
+| `toggleMarkdownPreview:` | Markdown・CSV・TSV のエディタとプレビューを切り替える（既定は <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>V</kbd>） |
 | `selectNextTab:` / `selectPreviousTab:` / `selectTabByNumber:`（`tag` 1〜9） | タブの切り替え |
 | `showTabList:` | タブの一覧 |
 | `openSettings:` / `openKeymap:` / `customizeColorScheme:` / `checkForUpdates:` | 設定 / キーバインド / 配色をカスタマイズ / アップデートを確認 |

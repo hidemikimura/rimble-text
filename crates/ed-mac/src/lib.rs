@@ -11,6 +11,7 @@ mod compute_worker;
 mod config_actions;
 mod config_files;
 mod config_io;
+mod csv_preview;
 #[cfg(debug_assertions)]
 mod debug_events;
 mod dialogs;

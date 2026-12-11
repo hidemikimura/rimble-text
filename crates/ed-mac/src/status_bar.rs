@@ -1,7 +1,7 @@
 //! 下端のステータスバーの項目と配置・当たり判定（座標はビュー座標、y 下向き）。
 //!
 //! 左端にカーソル位置か選択している文字数（クリックできない）。項目は右から 改行コード・文字コード・
-//! （ファイルのタブだけ）パスをコピー・（Markdown のファイルだけ）編集／プレビューの切り替え・（損失ありの時だけ）警告。幅は固定にして、文字列の計測なしで当たり判定できるようにする。
+//! （ファイルのタブだけ）パスをコピー・（Markdown・CSV・TSV のファイルだけ）編集／プレビューの切り替え・（損失ありの時だけ）警告。幅は固定にして、文字列の計測なしで当たり判定できるようにする。
 
 use std::time::{Duration, Instant};
 
@@ -21,8 +21,6 @@ const PREVIEW_WIDTH: f64 = 184.0;
 /// 編集／プレビューの切り替えの左右の文言。
 pub const EDIT_LABEL: &str = "編集";
 pub const PREVIEW_LABEL: &str = "プレビュー";
-/// プレビュー中のステータスバー左端の文言。
-pub const PREVIEWING_LABEL: &str = "Markdown プレビュー（読み取り専用）";
 /// パスをコピーするボタンの文言と、押した直後の文言。
 pub const COPY_PATH_LABEL: &str = "パスをコピー";
 pub const COPIED_LABEL: &str = "コピーしました";
@@ -39,7 +37,7 @@ pub enum StatusItem {
     LineEnding,
     /// タブのファイルの絶対パスをクリップボードへコピーする。
     CopyPath,
-    /// Markdown のファイルの、編集（左半分）とプレビュー（右半分）の切り替え。
+    /// プレビューできるファイルの、編集（左半分）とプレビュー（右半分）の切り替え。
     Preview,
 }
 
@@ -58,16 +56,16 @@ pub fn top(view_height: f64) -> f64 {
 /// 文書の右詰めの項目の位置。
 pub fn slots(document: &Document, bar_width: f64) -> Vec<StatusSlot> {
     let path = document.path.as_deref();
-    layout(document.lossy, path.is_some(), crate::markdown::is_markdown(path), bar_width)
+    layout(document.lossy, path.is_some(), crate::preview::kind_for(path).is_some(), bar_width)
 }
 
-/// 右詰めの項目の位置。パスのコピーはパスがある（無題でない）時、切り替えは Markdown のファイルの時だけ。
-pub fn layout(lossy: bool, has_path: bool, markdown: bool, bar_width: f64) -> Vec<StatusSlot> {
+/// 右詰めの項目の位置。パスのコピーはパスがある（無題でない）時、切り替えはプレビューできるファイルの時だけ。
+pub fn layout(lossy: bool, has_path: bool, previewable: bool, bar_width: f64) -> Vec<StatusSlot> {
     let mut items = vec![(StatusItem::LineEnding, LINE_ENDING_WIDTH), (StatusItem::Encoding, ENCODING_WIDTH)];
     if has_path {
         items.push((StatusItem::CopyPath, COPY_PATH_WIDTH));
     }
-    if markdown {
+    if previewable {
         items.push((StatusItem::Preview, PREVIEW_WIDTH));
     }
     if lossy {

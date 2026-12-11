@@ -96,7 +96,7 @@ pub fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
             ("すべて置換", sel!(replaceAllMatches:)),
         ],
     );
-    add_submenu(mtm, &bar, "表示", &[("Markdown プレビュー", sel!(toggleMarkdownPreview:))]);
+    add_submenu(mtm, &bar, "表示", &[("プレビュー", sel!(toggleMarkdownPreview:))]);
     add_submenu(
         mtm,
         &bar,

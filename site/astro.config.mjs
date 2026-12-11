@@ -35,6 +35,7 @@ export default defineConfig({
 						{ label: 'コマンドパレット', slug: 'guide/command-palette' },
 						{ label: 'JSON の整形と圧縮', slug: 'guide/json' },
 						{ label: 'Markdown のプレビュー', slug: 'guide/markdown-preview' },
+						{ label: 'CSV・TSV のプレビュー', slug: 'guide/csv-preview' },
 						{ label: '文字コードと改行コード', slug: 'guide/encoding' },
 						{ label: '大きなファイル', slug: 'guide/large-files' },
 						{ label: '未保存の編集の復元', slug: 'guide/session' },

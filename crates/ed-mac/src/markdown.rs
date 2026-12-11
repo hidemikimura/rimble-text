@@ -17,7 +17,7 @@ pub const MAX_PREVIEW_BYTES: usize = 32 * 1024 * 1024;
 /// Markdown として扱う拡張子（大文字小文字は区別しない）。
 const EXTENSIONS: [&str; 2] = ["md", "markdown"];
 /// 読み込みを許すものの決まり。スクリプト・外部への通信・埋め込みは許さない。
-const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
+pub(crate) const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
 
 /// プレビューの切り替えができるファイルか（拡張子が `.md`・`.markdown`）。
 pub fn is_markdown(path: Option<&Path>) -> bool {
@@ -142,7 +142,7 @@ li:has(> input[type=checkbox]) {{ list-style: none; }}
 }
 
 /// `[r, g, b, a]`（0〜1）を CSS の `rgba()` にする。
-fn css_color([r, g, b, a]: [f32; 4]) -> String {
+pub(crate) fn css_color([r, g, b, a]: [f32; 4]) -> String {
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     format!("rgba({}, {}, {}, {:.3})", byte(r), byte(g), byte(b), a.clamp(0.0, 1.0))
 }

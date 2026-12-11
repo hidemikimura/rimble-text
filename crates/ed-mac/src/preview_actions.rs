@@ -1,4 +1,4 @@
-//! Markdown プレビューの切り替えと、WebView の出し入れ・配置。
+//! プレビュー（Markdown・CSV・TSV）の切り替えと、WebView の出し入れ・配置。
 //!
 //! 切り替えたタブの内容を計算用スレッドで HTML にし、届いたら WebView に読ませ、読み終えたら出す。
 //! WebView はテキスト領域（タブバーの下からステータスバー・検索バーの上まで）に重ね、プレビュー中は
@@ -12,7 +12,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 use crate::compute_worker::ComputeRequest;
 use crate::dialogs;
 use crate::editor_view::EditorView;
-use crate::markdown::{self, MAX_PREVIEW_BYTES};
+use crate::markdown::MAX_PREVIEW_BYTES;
 use crate::preview::{self, PreviewStep, Wanted};
 use crate::preview_view::PreviewView;
 use crate::scene::TEXT_TOP;
@@ -47,13 +47,16 @@ impl EditorView {
         self.set_markdown_preview(on);
     }
 
-    /// アクティブなタブをプレビュー（`on`）かエディタにする。Markdown のファイルでなければ何もしない。
+    /// アクティブなタブをプレビュー（`on`）かエディタにする。プレビューできるファイルでなければ何もしない。
     pub(crate) fn set_markdown_preview(&self, on: bool) {
         self.cancel_composition();
         let too_large = {
             let mut state = self.ivars().state.borrow_mut();
             let tab = state.workspace.active_mut();
-            if !markdown::is_markdown(tab.document.path.as_deref()) || tab.document.loading || tab.view.preview == on {
+            if preview::kind_for(tab.document.path.as_deref()).is_none()
+                || tab.document.loading
+                || tab.view.preview == on
+            {
                 return;
             }
             let too_large = on && !preview::can_preview(tab);
@@ -143,7 +146,7 @@ impl EditorView {
         let tab = state.workspace.active();
         if action == sel!(toggleMarkdownPreview:) {
             item.setState(if tab.view.preview { NSControlStateValueOn } else { NSControlStateValueOff });
-            return Some(markdown::is_markdown(tab.document.path.as_deref()) && !tab.document.loading);
+            return Some(preview::kind_for(tab.document.path.as_deref()).is_some() && !tab.document.loading);
         }
         (editor_only().contains(&action) && preview::shows_preview(tab)).then_some(false)
     }

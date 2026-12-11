@@ -1,19 +1,50 @@
-//! Markdown プレビューの表示の状態（AppKit 非依存）。プレビューの WebView に何を出しているか・出す途中かを覚え、
+//! プレビュー（Markdown・CSV・TSV）の表示の状態（AppKit 非依存）。プレビューの WebView に何を出しているか・出す途中かを覚え、
 //! アクティブなタブが変わるたびに、作り直すか・そのまま出すか・隠すかを決める。
 //!
 //! 作り直すのは、タブ・内容（`Text` の同一性）・色のどれかが前に作った時と違う時だけ。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ed_core::Text;
 
+use crate::csv_preview;
 use crate::markdown::{self, PreviewStyle};
 use crate::workspace::{Tab, TabId};
+
+/// プレビューの種類（拡張子で決める）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewKind {
+    Markdown,
+    /// CSV・TSV の表。`delimiter` は欄の区切り。
+    Table {
+        delimiter: u8,
+    },
+}
+
+impl PreviewKind {
+    /// プレビュー中のステータスバーの左端の文言。
+    pub fn previewing_label(self) -> &'static str {
+        match self {
+            PreviewKind::Markdown => "Markdown プレビュー（読み取り専用）",
+            PreviewKind::Table { .. } => "表のプレビュー（読み取り専用）",
+        }
+    }
+}
+
+/// プレビューに切り替えられるファイルなら、その種類（`.md`・`.markdown`・`.csv`・`.tsv`・`.tab`）。
+pub fn kind_for(path: Option<&Path>) -> Option<PreviewKind> {
+    if markdown::is_markdown(path) {
+        return Some(PreviewKind::Markdown);
+    }
+    let extension = path.and_then(Path::extension).and_then(|e| e.to_str())?;
+    csv_preview::delimiter_for(extension).map(|delimiter| PreviewKind::Table { delimiter })
+}
 
 /// プレビューに出したいもの。
 #[derive(Clone)]
 pub struct Wanted {
     pub tab: TabId,
+    pub kind: PreviewKind,
     pub text: Text,
     pub style: PreviewStyle,
     /// 文書のフォルダ（相対パスの画像とリンクの起点）。
@@ -23,6 +54,7 @@ pub struct Wanted {
 impl Wanted {
     fn same(&self, other: &Wanted) -> bool {
         self.tab == other.tab
+            && self.kind == other.kind
             && self.text.ptr_eq(&other.text)
             && self.style == other.style
             && self.base_dir == other.base_dir
@@ -99,9 +131,11 @@ impl PreviewSync {
 /// タブがプレビューを出すなら、出したいもの。読み込み中・まだ復元していない時は出さない。
 pub fn wanted(tab: &Tab, style: &PreviewStyle) -> Option<Wanted> {
     let document = &tab.document;
+    let kind = kind_for(document.path.as_deref())?;
     let ready = shows_preview(tab) && !document.loading && document.pending_restore.is_none();
     ready.then(|| Wanted {
         tab: tab.id,
+        kind,
         text: document.buffer.text().clone(),
         style: style.clone(),
         base_dir: document.path.as_deref().and_then(|p| p.parent()).map(ToOwned::to_owned),
@@ -113,10 +147,13 @@ pub fn shows_preview(tab: &Tab) -> bool {
     tab.view.preview && can_preview(tab)
 }
 
-/// プレビューに切り替えられるタブか（Markdown のファイルで、上限より小さい）。
+/// プレビューに切り替えられるタブか（Markdown は上限より小さい時だけ。CSV・TSV は先頭だけ表にするので大きさを問わない）。
 pub fn can_preview(tab: &Tab) -> bool {
-    markdown::is_markdown(tab.document.path.as_deref())
-        && tab.document.buffer.text().len() <= markdown::MAX_PREVIEW_BYTES
+    match kind_for(tab.document.path.as_deref()) {
+        Some(PreviewKind::Markdown) => tab.document.buffer.text().len() <= markdown::MAX_PREVIEW_BYTES,
+        Some(PreviewKind::Table { .. }) => true,
+        None => false,
+    }
 }
 
 /// プレビューのリンクを押した時にすること。
@@ -156,7 +193,24 @@ mod tests {
 
     fn wanted_for(tab: u64, text: &Text) -> Option<Wanted> {
         let style = PreviewStyle::from_colors(&Colors::default());
-        Some(Wanted { tab: TabId::for_tests(tab), text: text.clone(), style, base_dir: None })
+        Some(Wanted {
+            tab: TabId::for_tests(tab),
+            kind: PreviewKind::Markdown,
+            text: text.clone(),
+            style,
+            base_dir: None,
+        })
+    }
+
+    #[test]
+    fn markdown_csv_and_tsv_files_can_be_previewed() {
+        let kind = |path: &str| kind_for(Some(Path::new(path)));
+        assert_eq!(kind("/a/README.md"), Some(PreviewKind::Markdown));
+        assert_eq!(kind("/a/data.CSV"), Some(PreviewKind::Table { delimiter: b',' }));
+        assert_eq!(kind("/a/data.tsv"), Some(PreviewKind::Table { delimiter: b'\t' }));
+        assert_eq!(kind("/a/a.txt"), None);
+        assert_eq!(kind("csv"), None, "a bare name is not an extension");
+        assert_eq!(kind_for(None), None);
     }
 
     #[test]

@@ -72,7 +72,7 @@ description: 既定のキーの割り当ての一覧。
 
 | 操作 | キー |
 | --- | --- |
-| Markdown のエディタとプレビューを切り替える | <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>V</kbd> |
+| Markdown・CSV・TSV のエディタとプレビューを切り替える | <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>V</kbd> |
 
 ## ウインドウとタブ
 

@@ -104,8 +104,9 @@ pub fn status_bar(p: &mut Painter<'_>, tab: &Tab) -> Result<(), AtlasError> {
     let slots = status_bar::slots(document, p.geometry.width);
     let previewing = crate::preview::shows_preview(tab);
     // 左端: カーソル位置または選択している文字数（プレビュー中はその旨）。右の項目に重ならない幅で切る。
-    let label = if previewing && !document.loading {
-        status_bar::PREVIEWING_LABEL.to_owned()
+    let previewing_kind = crate::preview::kind_for(document.path.as_deref()).filter(|_| previewing);
+    let label = if let Some(kind) = previewing_kind.filter(|_| !document.loading) {
+        kind.previewing_label().to_owned()
     } else {
         status_bar::left_label(document, &tab.view.selections)
     };
